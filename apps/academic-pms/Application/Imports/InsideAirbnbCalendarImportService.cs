@@ -55,66 +55,71 @@ public sealed class InsideAirbnbCalendarImportService(
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var connection = (NpgsqlConnection)db.Database.GetDbConnection();
 
-        await using var importer = await connection.BeginBinaryImportAsync(
-            """
-            COPY calendar_days (
-                property_id,
-                date,
-                is_available,
-                minimum_nights,
-                maximum_nights
-            ) FROM STDIN (FORMAT BINARY)
-            """,
-            ct);
-
-        var readResult = await reader.ReadAsync(
-            csv,
-            async (row, cancellationToken) =>
-            {
-                if (!propertyIds.Contains(row.PropertyId))
-                {
-                    excludedRows++;
-                    return;
-                }
-
-                await importer.StartRowAsync(cancellationToken);
-                await importer.WriteAsync(
-                    row.PropertyId,
-                    NpgsqlDbType.Varchar,
-                    cancellationToken);
-                await importer.WriteAsync(
-                    row.Date,
-                    NpgsqlDbType.Date,
-                    cancellationToken);
-                await importer.WriteAsync(
-                    row.IsAvailable,
-                    NpgsqlDbType.Boolean,
-                    cancellationToken);
-                await importer.WriteAsync(
-                    row.MinimumNights,
-                    NpgsqlDbType.Integer,
-                    cancellationToken);
-                await importer.WriteAsync(
-                    row.MaximumNights,
-                    NpgsqlDbType.Integer,
-                    cancellationToken);
-
-                importedRows++;
-                matchedPropertyIds.Add(row.PropertyId);
-            },
-            ct);
-
-        if (readResult.OriginalRows != ExpectedOriginalRows
-            || readResult.SourceListings != ExpectedSourceListings
-            || importedRows != ExpectedImportedRows
-            || excludedRows != ExpectedExcludedRows
-            || matchedPropertyIds.Count != ExpectedPropertiesWithCalendar)
+        InsideAirbnbCalendarReadResult readResult;
+        await using (var importer = await connection.BeginBinaryImportAsync(
+                         """
+                         COPY calendar_days (
+                             property_id,
+                             date,
+                             is_available,
+                             minimum_nights,
+                             maximum_nights
+                         ) FROM STDIN (FORMAT BINARY)
+                         """,
+                         ct))
         {
-            throw new InvalidDataException(
-                "El resultado de normalización del calendario no coincide con el esperado.");
+            importer.Timeout = TimeSpan.FromMinutes(10);
+
+            readResult = await reader.ReadAsync(
+                csv,
+                async (row, cancellationToken) =>
+                {
+                    if (!propertyIds.Contains(row.PropertyId))
+                    {
+                        excludedRows++;
+                        return;
+                    }
+
+                    await importer.StartRowAsync(cancellationToken);
+                    await importer.WriteAsync(
+                        row.PropertyId,
+                        NpgsqlDbType.Varchar,
+                        cancellationToken);
+                    await importer.WriteAsync(
+                        row.Date,
+                        NpgsqlDbType.Date,
+                        cancellationToken);
+                    await importer.WriteAsync(
+                        row.IsAvailable,
+                        NpgsqlDbType.Boolean,
+                        cancellationToken);
+                    await importer.WriteAsync(
+                        row.MinimumNights,
+                        NpgsqlDbType.Integer,
+                        cancellationToken);
+                    await importer.WriteAsync(
+                        row.MaximumNights,
+                        NpgsqlDbType.Integer,
+                        cancellationToken);
+
+                    importedRows++;
+                    matchedPropertyIds.Add(row.PropertyId);
+                },
+                ct);
+
+            if (readResult.OriginalRows != ExpectedOriginalRows
+                || readResult.SourceListings != ExpectedSourceListings
+                || importedRows != ExpectedImportedRows
+                || excludedRows != ExpectedExcludedRows
+                || matchedPropertyIds.Count != ExpectedPropertiesWithCalendar)
+            {
+                throw new InvalidDataException(
+                    "El resultado de normalización del calendario no coincide con el esperado.");
+            }
+
+            await importer.CompleteAsync(ct);
         }
 
-        await importer.CompleteAsync(ct);
         await transaction.CommitAsync(ct);
 
         return new InsideAirbnbCalendarImportResult(

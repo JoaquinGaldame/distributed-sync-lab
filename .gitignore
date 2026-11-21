@@ -10,8 +10,7 @@ out/
 **/[Tt]est[Rr]esults/
 **/artifacts/
 
-# Academic PMS
-/apps/academic-pms/Infrastructure/Migrations/
+# EF Core migrations are schema history and must be versioned with the model.
 *.user
 *.rsuser
 *.sln.docstates

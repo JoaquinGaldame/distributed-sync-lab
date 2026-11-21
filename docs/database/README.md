@@ -1,14 +1,18 @@
 # Bases de datos del laboratorio
 
-El entorno local utiliza una instancia de PostgreSQL con tres bases de datos. Academic PMS y el futuro Main Worker comparten la base fuente `rental_management`; los simuladores OTA conservan bases de destino independientes. Esta separación permite representar la fuente interna y los estados externos para observar el proceso de sincronización.
+El entorno local utiliza una instancia de PostgreSQL con cinco bases de datos. Academic PMS y el futuro Main Worker comparten la base fuente `rental_management`; cada simulador/servicio conserva una base independiente. Esta separación permite representar la fuente interna y los estados externos para observar el proceso de sincronización.
 
 | Base de datos | Componente propietario | Responsabilidad |
 | --- | --- | --- |
 | `rental_management` | Academic PMS y futuro Main Worker | Conserva las propiedades, sus calendarios, sus versiones, los canales configurados, las publicaciones y los cambios pendientes. Tras importar los datos preparados de Inside Airbnb, es la fuente de verdad interna que ambos componentes consultan. El Worker todavía no está implementado. |
 | `ota_replace_service_db` | OTA Replace Service | Conserva el estado de procesamiento que necesite el servicio especializado para gestionar los comandos recibidos. |
 | `ota_replace_simulator_db` | OTA Simulator | Conserva el estado de las propiedades alcanzado por el servicio externo simulado. Se consulta para verificar la convergencia con el estado deseado en el PMS. |
+| `ota_a_simulator_db` | OTA A Simulator | Estado remoto simulado de OTA A. |
+| `ota_b_simulator_db` | OTA B Simulator | Estado remoto simulado de OTA B. |
 
-La existencia de una base no implica que ya tenga tablas: el esquema de cada destino se incorporará al implementar su funcionalidad. Los componentes internos comparten deliberadamente la fuente `rental_management`; no deben usar como fuente las bases de los simuladores OTA.
+La documentación específica del esquema PMS, su línea base anterior a `integrations-core` y la diferencia entre migraciones y carga de datos está en [Academic PMS](./academic-pms/README.md).
+
+Crear una base no crea automáticamente sus tablas. Academic PMS aplica su esquema mediante migraciones EF Core; OTA A y OTA B documentan scripts SQL de esquema y catálogo en `infrastructure/compose/postgres/ota-a/` y `ota-b/`. `init-databases.sql` solo crea usuarios y bases. Los componentes internos comparten deliberadamente la fuente `rental_management`; no deben usar como fuente las bases de los simuladores OTA.
 
 Todos los comandos siguientes se ejecutan desde **CMD de Windows**, en la raíz del repositorio:
 
