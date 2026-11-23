@@ -13,6 +13,8 @@ builder.Services.AddDbContext<PmsDbContext>( options => options.UseNpgsql(connec
 builder.Services.AddScoped<PropertyService>();
 builder.Services.AddScoped<ChannelService>();
 builder.Services.AddScoped<PublicationService>();
+builder.Services.AddScoped<PublicationOperationService>();
+builder.Services.AddScoped<ExperimentalPmsScenarioService>();
 builder.Services.AddScoped<InsideAirbnbCsvReader>();
 builder.Services.AddScoped<InsideAirbnbImportService>();
 builder.Services.AddScoped<InsideAirbnbCalendarCsvReader>();

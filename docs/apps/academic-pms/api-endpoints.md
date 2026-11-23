@@ -20,6 +20,9 @@ Esta guía usa `http://localhost:5080`. Iniciá PostgreSQL y la API como indica 
 | `GET` | `/properties/{propertyId}/publications` | Lista las publicaciones de una propiedad. |
 | `GET` | `/properties/{propertyId}/publications/{channelId}` | Consulta la publicación de una propiedad en un canal. |
 | `PUT` | `/properties/{propertyId}/publications/{channelId}` | Crea o actualiza la publicación de una propiedad en un canal. |
+| `GET` | `/properties/{propertyId}/publications/{channelId}/operations` | Consulta los comandos lógicos de publicación y sus resultados conocidos. |
+| `POST` | `/properties/{propertyId}/publications/{channelId}/operations` | Solicita `Publish`, `Close`, `Open` o `Remove` para una publicación. |
+| `PUT` | `/properties/{propertyId}/publications/{channelId}/operations/{operationId}/result` | Registra el resultado conocido de un comando solicitado. |
 | `POST` | `/imports/inside-airbnb` | Carga el CSV elegido; ver [guía de importación](importacion-inside-airbnb.md). |
 | `POST` | `/imports/inside-airbnb/calendar` | Carga `calendar.csv` después de importar las propiedades. |
 
@@ -151,6 +154,42 @@ Content-Type: application/json
 Una nueva asociación devuelve `201 Created`; una existente devuelve `200 OK`. La propiedad y el canal deben existir. Dentro de un mismo canal, un `externalPropertyId` no puede pertenecer a dos propiedades diferentes.
 
 El futuro Worker deberá seleccionar únicamente asociaciones con `published: true` cuyos canales también tengan `isEnabled: true`. Las credenciales y direcciones HTTP de las OTAs no se almacenan en Academic PMS.
+
+## Ciclo de operaciones de publicación
+
+Las rutas de operaciones complementan las rutas existentes de `channels` y `publications`; no las reemplazan. Cada solicitud recibe un `operationId` y una secuencia creciente dentro de la pareja propiedad/canal. `publication_operations` guarda el comando y su resultado de negocio. Los intentos de red, reintentos y errores técnicos individuales corresponden al almacén operacional de la estrategia de sincronización y se correlacionan usando `operationId`.
+
+Solicitar un comando devuelve **`202 Accepted`** y registra la intención del PMS. `Publish` y `Open` dejan `publications.published` en `true`; `Close` y `Remove` lo dejan en `false`. El adaptador del canal decide cómo ejecutar cada comando. En particular, el PMS no supone que `Remove` signifique lo mismo que `Close` en todos los canales.
+
+```http
+POST http://localhost:5080/properties/1312225894362522385/publications/1/operations
+Content-Type: application/json
+```
+
+```json
+{ "operation": "Publish" }
+```
+
+El adaptador comunica después el resultado final conocido usando el `operationId` que devolvió el `POST`. Una publicación exitosa puede incluir el ID externo que generó el canal; queda guardado tanto en el registro de operación como en `publications.external_property_id`.
+
+```http
+PUT http://localhost:5080/properties/1312225894362522385/publications/1/operations/00000000-0000-0000-0000-000000000000/result
+Content-Type: application/json
+```
+
+```json
+{
+  "status": "Succeeded",
+  "observedState": "Published",
+  "externalPropertyId": "OTA-A-847291",
+  "resultCode": null,
+  "resultMessage": "Publicación confirmada por el adaptador"
+}
+```
+
+Los resultados admitidos son `Succeeded`, `Failed` y `OutcomeUnknown`; estados observados: `Absent`, `Published`, `Closed` y `Removed`. Un resultado exitoso debe concordar con el comando: `Publish`/`Open` con `Published`, `Close` con `Closed` y `Remove` con `Removed`. Repetir el mismo resultado es idempotente; intentar cambiar uno ya registrado devuelve conflicto. La respuesta incluye `isCurrentOperation` para indicar si no existe un comando posterior más reciente.
+
+`PUT /properties/{propertyId}/publications/{channelId}` sigue disponible para administrar directamente la relación y su estado deseado. Las rutas de operaciones se usan cuando se necesita historial explícito del ciclo de vida y correlación con la sincronización.
 
 ## Cuidado con el estado experimental
 
