@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using AcademicPms.Api.Mappers;
 using AcademicPms.Api.Models;
 using AcademicPms.Api.Validation;
@@ -12,6 +13,29 @@ namespace AcademicPms.Api.Controllers;
 [Route("properties")]
 public sealed class PropertiesController( PropertyService service, PmsDbContext db) : ControllerBase
 {
+    [HttpGet]
+    public async Task<ReadPageResponse<PropertyListItem>> List(
+        CancellationToken ct,
+        [FromQuery, StringLength(255)] string? search = null,
+        [FromQuery, StringLength(50)] string? after = null,
+        [FromQuery, Range(1, ReadPage.MaxLimit)] int limit = ReadPage.DefaultLimit)
+    {
+        var query = db.Properties.AsNoTracking();
+        if (search is not null)
+        {
+            var escaped = search.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
+            var pattern = $"%{escaped}%";
+            query = query.Where(x => x.Id == search || EF.Functions.ILike(x.Name, pattern, "\\"));
+        }
+
+        if (after is not null)
+            query = query.Where(x => string.Compare(x.Id, after) > 0);
+
+        return await ReadPage.ReadAsync(query.OrderBy(x => x.Id)
+            .Select(x => new PropertyListItem(x.Id, x.Name, x.Neighbourhood, x.RoomType)),
+            limit, x => x.Id, ct);
+    }
+
     [HttpPost]
     public async Task<ActionResult<PropertyResponse>> Create([FromBody] PropertyInput input, CancellationToken ct)
     {

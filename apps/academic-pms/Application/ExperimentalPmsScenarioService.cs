@@ -24,6 +24,28 @@ public sealed record ExperimentalScenarioResult(
     int PropertiesWithoutAvailableDates,
     int PropertiesWithoutSuitableStay);
 
+public sealed record ExperimentalScenarioStatus(
+    string RuleVersion,
+    int TotalImportedProperties,
+    int EvaluatedProperties,
+    int PendingProperties,
+    int PropertiesNotEvaluated,
+    int PropertiesPendingReevaluation,
+    int PropertiesWithoutCalendar,
+    int PropertiesWithoutAvailableDates,
+    int PropertiesWithoutSuitableStay);
+
+internal sealed class ScenarioPropertyEvaluation
+{
+    public required string PropertyId { get; init; }
+    public bool IsImported { get; init; }
+    public string? Outcome { get; init; }
+    public DateTime? EvaluatedAt { get; init; }
+    public ScenarioPendingReason? PendingReason { get; init; }
+}
+
+internal enum ScenarioPendingReason { NotEvaluated, CalendarArrived }
+
 internal sealed class ExperimentalScenarioConflictException(string message) : Exception(message);
 
 /// <summary>
@@ -45,6 +67,43 @@ public sealed class ExperimentalPmsScenarioService(PmsDbContext db)
 
     private static readonly string CompletionPrefix =
         $"{RuleVersion}:evaluated:{StableGuid(SourceSnapshot):N}:";
+
+    internal IQueryable<ScenarioPropertyEvaluation> PropertyEvaluations() =>
+        from property in db.Properties.AsNoTracking()
+        join evaluation in db.ExperimentalDataProvenance.AsNoTracking()
+            on CompletionPrefix + property.Id equals evaluation.ScenarioKey into evaluations
+        from evaluation in evaluations.DefaultIfEmpty()
+        select new ScenarioPropertyEvaluation
+        {
+            PropertyId = property.Id,
+            IsImported = property.SourceListingId != null && property.Id == property.SourceListingId,
+            Outcome = evaluation == null ? null : evaluation.EntityType,
+            EvaluatedAt = evaluation == null ? null : evaluation.CreatedAt,
+            PendingReason = evaluation == null ? ScenarioPendingReason.NotEvaluated
+                : evaluation.EntityType == WithoutCalendar && db.CalendarDays.Any(day => day.PropertyId == property.Id)
+                    ? ScenarioPendingReason.CalendarArrived
+                    : null
+        };
+
+    public async Task<ExperimentalScenarioStatus> GetStatusAsync(CancellationToken ct)
+    {
+        var counts = await PropertyEvaluations()
+            .Where(x => x.IsImported)
+            .GroupBy(x => new { x.Outcome, x.PendingReason })
+            .Select(g => new { g.Key.Outcome, g.Key.PendingReason, Count = g.Count() })
+            .ToListAsync(ct);
+
+        var total = counts.Sum(x => x.Count);
+        var notEvaluated = counts.Where(x => x.PendingReason == ScenarioPendingReason.NotEvaluated).Sum(x => x.Count);
+        var needsReevaluation = counts.Where(x => x.PendingReason == ScenarioPendingReason.CalendarArrived).Sum(x => x.Count);
+        var pending = notEvaluated + needsReevaluation;
+
+        int CountOutcome(string outcome) => counts.Where(x => x.PendingReason is null && x.Outcome == outcome)
+            .Sum(x => x.Count);
+
+        return new(RuleVersion, total, total - pending, pending, notEvaluated, needsReevaluation,
+            CountOutcome(WithoutCalendar), CountOutcome(WithoutAvailableDates), CountOutcome(WithoutSuitableStay));
+    }
 
     public async Task<ExperimentalScenarioResult> InitializeAsync(
         int batchSize, int? maxProperties, CancellationToken ct)
@@ -83,40 +142,19 @@ public sealed class ExperimentalPmsScenarioService(PmsDbContext db)
         int batchSize, int? maxProperties, CancellationToken ct)
     {
         // The importer sets both identity fields to the Inside Airbnb listing ID.
-        var importedIds = await db.Properties
-            .AsNoTracking()
-            .Where(x => x.SourceListingId != null && x.Id == x.SourceListingId)
-            .OrderBy(x => x.Id)
-            .Select(x => x.Id)
+        var imported = await PropertyEvaluations()
+            .Where(x => x.IsImported)
+            .OrderBy(x => x.PropertyId)
             .ToListAsync(ct);
 
-        if (importedIds.Count == 0)
+        if (imported.Count == 0)
             throw new ExperimentalScenarioConflictException("Primero se deben importar propiedades en Academic PMS.");
 
-        var evaluations = await db.ExperimentalDataProvenance
-            .AsNoTracking()
-            .Where(x => x.ScenarioKey.StartsWith(CompletionPrefix))
-            .Select(x => new { PropertyId = x.EntityId, Outcome = x.EntityType })
-            .ToDictionaryAsync(x => x.PropertyId, x => x.Outcome, StringComparer.Ordinal, ct);
-
-        // A listing evaluated before calendar import becomes pending once observations arrive.
-        var previouslyWithoutCalendar = evaluations
-            .Where(x => x.Value == WithoutCalendar)
-            .Select(x => x.Key)
-            .ToArray();
-        var nowWithCalendar = new HashSet<string>(StringComparer.Ordinal);
-        if (previouslyWithoutCalendar.Length > 0)
-        {
-            nowWithCalendar = await db.Properties
-                .Where(x => previouslyWithoutCalendar.Contains(x.Id)
-                    && db.CalendarDays.Any(day => day.PropertyId == x.Id))
-                .Select(x => x.Id)
-                .ToHashSetAsync(StringComparer.Ordinal, ct);
-        }
-
-        var pending = importedIds
-            .Select((id, index) => new ScenarioProperty(id, index))
-            .Where(x => !evaluations.ContainsKey(x.Id) || nowWithCalendar.Contains(x.Id))
+        var pending = imported
+            .Select((evaluation, ordinal) => (evaluation, ordinal))
+            .Where(x => x.evaluation.PendingReason != null)
+            .Select(x => new ScenarioProperty(x.evaluation.PropertyId, x.ordinal,
+                x.evaluation.PendingReason == ScenarioPendingReason.CalendarArrived))
             .ToArray();
 
         var counts = new ScenarioCounts();
@@ -128,7 +166,7 @@ public sealed class ExperimentalPmsScenarioService(PmsDbContext db)
             // Limit materialization independently of the requested commit size.
             foreach (var page in batch.Chunk(CalendarReadSize))
             {
-                await PreparePageAsync(page, nowWithCalendar, counts, ct);
+                await PreparePageAsync(page, counts, ct);
                 await db.SaveChangesAsync(ct);
                 db.ChangeTracker.Clear();
             }
@@ -140,12 +178,12 @@ public sealed class ExperimentalPmsScenarioService(PmsDbContext db)
 
         return new(RuleVersion, propertiesProcessed, counts.CalendarEvents, counts.Resources, counts.Rates,
             counts.Reservations, counts.MaintenanceOrders, counts.WithoutCalendar + counts.WithoutAvailableDates,
-            importedIds.Count, pending.Length, pending.Length - propertiesProcessed, batchesCommitted,
+            imported.Count, pending.Length, pending.Length - propertiesProcessed, batchesCommitted,
             counts.WithoutCalendar, counts.WithoutAvailableDates, counts.WithoutSuitableStay);
     }
 
     private async Task PreparePageAsync(
-        ScenarioProperty[] properties, HashSet<string> reevaluations, ScenarioCounts counts, CancellationToken ct)
+        ScenarioProperty[] properties, ScenarioCounts counts, CancellationToken ct)
     {
         var propertyIds = properties.Select(x => x.Id).ToArray();
         var resourceIds = properties.Select(x => StableGuid(ScenarioKey("resource", x.Id))).ToArray();
@@ -153,7 +191,7 @@ public sealed class ExperimentalPmsScenarioService(PmsDbContext db)
         var reservationIds = properties.Select(x => StableGuid(ScenarioKey("reservation", x.Id))).ToArray();
         var maintenanceIds = properties.Select(x => StableGuid(ScenarioKey("maintenance", x.Id))).ToArray();
         var calendarEventIds = propertyIds.Select(StableCalendarEventId).ToArray();
-        var reevaluationKeys = properties.Where(x => reevaluations.Contains(x.Id))
+        var reevaluationKeys = properties.Where(x => x.NeedsReevaluation)
             .Select(x => CompletionPrefix + x.Id).ToArray();
 
         var existingResources = await db.PropertyResources
@@ -344,7 +382,7 @@ public sealed class ExperimentalPmsScenarioService(PmsDbContext db)
         });
     }
 
-    private sealed record ScenarioProperty(string Id, int Ordinal);
+    private sealed record ScenarioProperty(string Id, int Ordinal, bool NeedsReevaluation);
 
     private sealed class ScenarioCounts
     {
@@ -398,8 +436,16 @@ public sealed class ExperimentalPmsScenarioService(PmsDbContext db)
         return 50_000m + value;
     }
 
-    private static string ScenarioKey(string kind, string propertyId) =>
+    internal static string ScenarioKey(string kind, string propertyId) =>
         $"{RuleVersion}:{kind}:{propertyId}";
+
+    internal static string[] PropertyProvenanceKeys(string propertyId) =>
+        [CompletionPrefix + propertyId, ScenarioKey("resource", propertyId), ScenarioKey("rate", propertyId),
+            ScenarioKey("reservation", propertyId), ScenarioKey("maintenance", propertyId)];
+
+    internal static Guid[] SyntheticChangeIds(string propertyId) =>
+        [StableGuid(ScenarioKey("rate-event", propertyId)), StableGuid(ScenarioKey("reservation-event", propertyId)),
+            StableGuid(ScenarioKey("maintenance-event", propertyId))];
 
     private static Guid StableGuid(string value)
     {

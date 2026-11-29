@@ -9,6 +9,9 @@ namespace AcademicPms.Api.Controllers;
 public sealed class ExperimentalPmsScenariosController(
     ExperimentalPmsScenarioService scenarios) : ControllerBase
 {
+    [HttpGet("status")]
+    public Task<ExperimentalScenarioStatus> GetStatus(CancellationToken ct) => scenarios.GetStatusAsync(ct);
+
     /// <summary>
     /// Processes pending properties from the imported snapshot in configurable batches.
     /// </summary>

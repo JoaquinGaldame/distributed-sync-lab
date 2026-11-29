@@ -10,7 +10,16 @@ Esta guía usa `http://localhost:5080`. Iniciá PostgreSQL y la API como indica 
 |---|---|---|
 | `GET` | `/health` | Comprueba que el proceso HTTP responde. No verifica la conexión a PostgreSQL. |
 | `POST` | `/properties` | Crea una propiedad en versión `1` y registra su primer cambio. |
+| `GET` | `/properties?search=palermo&limit=50` | Busca por ID exacto o por un fragmento del nombre, con paginación. |
 | `GET` | `/properties/{id}` | Lee el estado actual de una propiedad. |
+| `GET` | `/properties/{id}/operational-summary` | Consulta la evaluación y los conteos de datos operativos. |
+| `GET` | `/properties/{id}/resources` | Lista recursos activos e inactivos e indica cuáles son reservables. |
+| `GET` | `/properties/{id}/rates` | Lee tarifas por noche, con filtro opcional de fechas. |
+| `GET` | `/properties/{id}/reservations` | Lee reservas y sus estados, con filtro opcional de fechas. |
+| `GET` | `/properties/{id}/maintenance-orders` | Lee mantenimientos y sus estados, con filtro opcional de fechas. |
+| `GET` | `/properties/{id}/calendar?from=2026-07-01&until=2026-07-09` | Lee el calendario observado en el CSV para un intervalo explícito. |
+| `GET` | `/properties/{id}/operational-changes` | Lee los eventos operativos en orden de secuencia. |
+| `GET` | `/properties/{id}/experimental-provenance` | Lee la marca de evaluación y la procedencia de los registros sintéticos. |
 | `PUT` | `/properties/{id}` | Reemplaza el estado sincronizable; aumenta la versión solo si hay diferencias. |
 | `GET` | `/changes?after=0&limit=50` | Lee cambios ordenados por `sequence`, en lotes. |
 | `GET` | `/channels` | Lista los canales configurados. |
@@ -26,6 +35,31 @@ Esta guía usa `http://localhost:5080`. Iniciá PostgreSQL y la API como indica 
 | `POST` | `/imports/inside-airbnb` | Carga el CSV elegido; ver [guía de importación](importacion-inside-airbnb.md). |
 | `POST` | `/imports/inside-airbnb/calendar` | Carga `calendar.csv` después de importar las propiedades. |
 | `POST` | `/experimental-scenarios/pms-v1/initialize` | Genera datos de prueba para los alojamientos importados pendientes, por lotes. |
+| `GET` | `/experimental-scenarios/pms-v1/status` | Consulta el avance acumulado de la evaluación. |
+
+## Inspeccionar un alojamiento procesado en Postman
+
+Configurá `baseUrl` con `http://localhost:5080` y ejecutá estas solicitudes GET sin cuerpo. El ejemplo usa **Excelente Recoleta Calas** (`1000043599728796614`), el primer alojamiento por ID del snapshot y parte del primer lote si se inicializó después de cargar el calendario.
+
+| Solicitud | Respuesta esperada |
+|---|---|
+| `{{baseUrl}}/properties?search=1000043599728796614&limit=1` | `items` con el ID como texto, el nombre, `neighbourhood: "Recoleta"` y `roomType: "ENTIRE_HOME"`. Guardá `items[0].id` como `propertyId`. |
+| `{{baseUrl}}/properties/{{propertyId}}` | Ficha descriptiva del alojamiento. |
+| `{{baseUrl}}/properties/{{propertyId}}/operational-summary` | `evaluationStatus: "evaluated"`, `resourceCount: 1` y `rateCount: 1`. |
+| `{{baseUrl}}/properties/{{propertyId}}/rates?from=2026-07-08&until=2026-07-09` | Una tarifa en ARS con `isSynthetic: true`, vigente desde el `2026-07-08` hasta el `2026-08-07` exclusivo. Copiá su `id` y `resourceId`. |
+| `{{baseUrl}}/properties/{{propertyId}}/resources` | Un recurso activo y reservable cuyo `id` coincide con `resourceId` de la tarifa. |
+| `{{baseUrl}}/properties/{{propertyId}}/reservations?from=2026-07-08&until=2026-08-07` | Una reserva `Confirmed` con el mismo `resourceId` de la tarifa. |
+| `{{baseUrl}}/properties/{{propertyId}}/maintenance-orders?from=2026-07-08&until=2026-08-07` | `200 OK` con `items: []` en este alojamiento. |
+| `{{baseUrl}}/properties/{{propertyId}}/calendar?from=2026-07-01&until=2026-07-09` | El 1 figura `unobserved`, el 2 figura `unavailable` y el 8 figura `available` según el CSV. |
+| `{{baseUrl}}/properties/{{propertyId}}/operational-changes?after=0&limit=50` | Eventos como `CalendarSnapshotImported` y `RateDefined`. El `RateDefined` generado tiene el mismo `resourceId` e intervalo que la tarifa. |
+| `{{baseUrl}}/properties/{{propertyId}}/experimental-provenance?limit=50` | La marca de evaluación y la procedencia de la tarifa. Buscá `entityType: "PmsRate"` con `entityId` igual al ID de la tarifa. La fila incluye `ruleVersion`, `seed` y `sourceSnapshot`. |
+| `{{baseUrl}}/experimental-scenarios/pms-v1/status` | Con 27.890 alojamientos importados y solo el primer lote de 5.000 evaluado, devuelve `totalImportedProperties: 27890`, `evaluatedProperties: 5000` y `pendingProperties: 22890`. |
+
+La ficha operativa puede indicar `pending`, `pendingReevaluation`, `evaluated` o `notApplicable` para un alta manual. `evaluationOutcome` y `evaluatedAt` muestran la última marca guardada. El estado acumulado divide los pendientes en `propertiesNotEvaluated` y `propertiesPendingReevaluation`. Un alojamiento evaluado sin calendario pasa al segundo grupo cuando llegan observaciones. Los contadores `propertiesWithoutCalendar`, `propertiesWithoutAvailableDates` y `propertiesWithoutSuitableStay` corresponden a la evaluación vigente de los alojamientos ya evaluados.
+
+Las colecciones paginadas devuelven `items`, `nextAfter` y `hasMore`. `limit` acepta de 1 a 100 y vale 50 por defecto. Si `hasMore` es `true`, copiá `nextAfter` a `after` y conservá los filtros. Los cursores se devuelven como texto. El orden es por ID de alojamiento, clave de recurso, UUID del registro, secuencia de evento o ID de procedencia, según la ruta.
+
+Para tarifas, reservas y mantenimientos podés omitir ambas fechas o enviar el par `from` y `until` en formato `YYYY-MM-DD`. Se incluyen los registros que se superponen con `[from, until)`. El calendario requiere ambas fechas, admite hasta 366 días y devuelve un item por día. Una reserva sintética puede coincidir con un día que el CSV marcó `available`. Los filtros inválidos devuelven `400 Bad Request` y un alojamiento inexistente devuelve `404 Not Found`.
 
 ## Inicializar el escenario experimental en Postman
 
