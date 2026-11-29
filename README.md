@@ -135,6 +135,8 @@ Los recursos disponibles y el esfuerzo de implementación, operación y mantenim
 
 ## Tecnologías principales
 
+La [consola local del laboratorio](./docs/apps/lab-console/README.md) permite inspeccionar el PMS y los simuladores OTA desde el navegador. Puede compilarse y probarse de forma aislada o arrancarse con el perfil `console` de Docker Compose.
+
 * .NET 10 para el PMS académico;
 * JSON Schema para especificaciones de comunicación independientes del lenguaje;
 * PostgreSQL para persistencia;

@@ -10,7 +10,7 @@ Esta guía usa `http://localhost:5080`. Iniciá PostgreSQL y la API como indica 
 |---|---|---|
 | `GET` | `/health` | Comprueba que el proceso HTTP responde. No verifica la conexión a PostgreSQL. |
 | `POST` | `/properties` | Crea una propiedad en versión `1` y registra su primer cambio. |
-| `GET` | `/properties?search=palermo&limit=50` | Busca por ID exacto o por un fragmento del nombre, con paginación. |
+| `GET` | `/properties?search=palermo&limit=50` | Busca por ID exacto o por un fragmento del nombre, con paginación por cursor. Con `page=1` devuelve una página numerada y los totales. |
 | `GET` | `/properties/{id}` | Lee el estado actual de una propiedad. |
 | `GET` | `/properties/{id}/operational-summary` | Consulta la evaluación y los conteos de datos operativos. |
 | `GET` | `/properties/{id}/resources` | Lista recursos activos e inactivos e indica cuáles son reservables. |
@@ -57,7 +57,9 @@ Configurá `baseUrl` con `http://localhost:5080` y ejecutá estas solicitudes GE
 
 La ficha operativa puede indicar `pending`, `pendingReevaluation`, `evaluated` o `notApplicable` para un alta manual. `evaluationOutcome` y `evaluatedAt` muestran la última marca guardada. El estado acumulado divide los pendientes en `propertiesNotEvaluated` y `propertiesPendingReevaluation`. Un alojamiento evaluado sin calendario pasa al segundo grupo cuando llegan observaciones. Los contadores `propertiesWithoutCalendar`, `propertiesWithoutAvailableDates` y `propertiesWithoutSuitableStay` corresponden a la evaluación vigente de los alojamientos ya evaluados.
 
-Las colecciones paginadas devuelven `items`, `nextAfter` y `hasMore`. `limit` acepta de 1 a 100 y vale 50 por defecto. Si `hasMore` es `true`, copiá `nextAfter` a `after` y conservá los filtros. Los cursores se devuelven como texto. El orden es por ID de alojamiento, clave de recurso, UUID del registro, secuencia de evento o ID de procedencia, según la ruta.
+Las colecciones paginadas por cursor devuelven `items`, `nextAfter` y `hasMore`. `limit` acepta de 1 a 100 y vale 50 por defecto. Si `hasMore` es `true`, copiá `nextAfter` a `after` y conservá los filtros. Los cursores se devuelven como texto. El orden es por ID de alojamiento, clave de recurso, UUID del registro, secuencia de evento o ID de procedencia, según la ruta.
+
+Para el catálogo general con paginación numerada, usá `GET /properties?page=1&limit=50`. Devuelve `items`, `page`, `pageSize`, `totalItems` y `totalPages`. Los totales incluyen solo los resultados de `search` cuando se envía ese filtro. Si pedís una página posterior a la última, la API devuelve la última página disponible. Con cero resultados, devuelve `items: []`, `page: 1` y `totalPages: 0`. Enviá solo uno de los parámetros `page` y `after`.
 
 Para tarifas, reservas y mantenimientos podés omitir ambas fechas o enviar el par `from` y `until` en formato `YYYY-MM-DD`. Se incluyen los registros que se superponen con `[from, until)`. El calendario requiere ambas fechas, admite hasta 366 días y devuelve un item por día. Una reserva sintética puede coincidir con un día que el CSV marcó `available`. Los filtros inválidos devuelven `400 Bad Request` y un alojamiento inexistente devuelve `404 Not Found`.
 

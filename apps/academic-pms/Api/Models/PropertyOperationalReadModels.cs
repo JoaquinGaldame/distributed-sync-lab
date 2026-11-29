@@ -42,6 +42,9 @@ public sealed class OperationalDatePageQuery : IValidatableObject
 
 public sealed record PropertyListItem(string Id, string Name, string? Neighbourhood, string? RoomType);
 
+public sealed record PropertyCatalogPage(
+    IReadOnlyList<PropertyListItem> Items, int Page, int PageSize, int TotalItems, int TotalPages);
+
 public sealed record PropertyOperationalSummary(
     string PropertyId, string RuleVersion, string EvaluationStatus, string? EvaluationOutcome,
     DateTime? EvaluatedAt, int ResourceCount, int RateCount, int ReservationCount, int MaintenanceOrderCount);

@@ -1,0 +1,11 @@
+**
+!apps/
+!apps/academic-pms/
+!apps/academic-pms/**
+!apps/ota-a-simulator/
+!apps/ota-a-simulator/**
+!apps/ota-b-simulator/
+!apps/ota-b-simulator/**
+**/bin/
+**/obj/
+**/.env*

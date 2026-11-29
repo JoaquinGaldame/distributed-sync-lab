@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Data;
 using AcademicPms.Api.Mappers;
 using AcademicPms.Api.Models;
 using AcademicPms.Api.Validation;
@@ -14,12 +15,16 @@ namespace AcademicPms.Api.Controllers;
 public sealed class PropertiesController( PropertyService service, PmsDbContext db) : ControllerBase
 {
     [HttpGet]
-    public async Task<ReadPageResponse<PropertyListItem>> List(
+    public async Task<IActionResult> List(
         CancellationToken ct,
         [FromQuery, StringLength(255)] string? search = null,
         [FromQuery, StringLength(50)] string? after = null,
-        [FromQuery, Range(1, ReadPage.MaxLimit)] int limit = ReadPage.DefaultLimit)
+        [FromQuery, Range(1, ReadPage.MaxLimit)] int limit = ReadPage.DefaultLimit,
+        [FromQuery, Range(1, int.MaxValue)] int? page = null)
     {
+        if (page.HasValue && after is not null)
+            return BadRequest("Usá page o after, según el tipo de paginación.");
+
         var query = db.Properties.AsNoTracking();
         if (search is not null)
         {
@@ -31,9 +36,20 @@ public sealed class PropertiesController( PropertyService service, PmsDbContext 
         if (after is not null)
             query = query.Where(x => string.Compare(x.Id, after) > 0);
 
-        return await ReadPage.ReadAsync(query.OrderBy(x => x.Id)
-            .Select(x => new PropertyListItem(x.Id, x.Name, x.Neighbourhood, x.RoomType)),
-            limit, x => x.Id, ct);
+        var ordered = query.OrderBy(x => x.Id)
+            .Select(x => new PropertyListItem(x.Id, x.Name, x.Neighbourhood, x.RoomType));
+
+        if (!page.HasValue)
+            return Ok(await ReadPage.ReadAsync(ordered, limit, x => x.Id, ct));
+
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
+        var totalItems = await query.CountAsync(ct);
+        var totalPages = (int)Math.Ceiling((double)totalItems / limit);
+        var currentPage = Math.Min(page.Value, Math.Max(totalPages, 1));
+        var items = await ordered.Skip((currentPage - 1) * limit).Take(limit).ToListAsync(ct);
+        await transaction.CommitAsync(ct);
+
+        return Ok(new PropertyCatalogPage(items, currentPage, limit, totalItems, totalPages));
     }
 
     [HttpPost]

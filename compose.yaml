@@ -25,5 +25,66 @@ services:
       timeout: 5s
       retries: 10
 
+  academic-pms:
+    profiles: [console]
+    build:
+      context: .
+      dockerfile: infrastructure/compose/dotnet.Dockerfile
+      args:
+        APP_DIR: academic-pms
+        APP_NAME: AcademicPms
+    environment:
+      ASPNETCORE_HTTP_PORTS: 8080
+      ConnectionStrings__PmsDb: Host=postgres;Port=5432;Database=rental_management;Username=rental_management_user;Password=${PMS_DB_PASSWORD:-rental_management_password}
+    ports:
+      - "127.0.0.1:${LAB_PMS_PORT:-5080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  ota-a-simulator:
+    profiles: [console]
+    build:
+      context: .
+      dockerfile: infrastructure/compose/dotnet.Dockerfile
+      args:
+        APP_DIR: ota-a-simulator
+        APP_NAME: OtaASimulator
+    environment:
+      ASPNETCORE_HTTP_PORTS: 8080
+      ConnectionStrings__OtaADb: Host=postgres;Port=5432;Database=ota_a_simulator_db;Username=ota_a_simulator_user;Password=${OTA_A_DB_PASSWORD:-ota_a_simulator_password}
+    ports:
+      - "127.0.0.1:${LAB_OTA_A_PORT:-5160}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  ota-b-simulator:
+    profiles: [console]
+    build:
+      context: .
+      dockerfile: infrastructure/compose/dotnet.Dockerfile
+      args:
+        APP_DIR: ota-b-simulator
+        APP_NAME: OtaBSimulator
+    environment:
+      ASPNETCORE_HTTP_PORTS: 8080
+      ConnectionStrings__OtaBDb: Host=postgres;Port=5432;Database=ota_b_simulator_db;Username=ota_b_simulator_user;Password=${OTA_B_DB_PASSWORD:-ota_b_simulator_password}
+    ports:
+      - "127.0.0.1:${LAB_OTA_B_PORT:-5161}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  lab-console:
+    profiles: [console]
+    build: ./apps/lab-console
+    ports:
+      - "127.0.0.1:${LAB_CONSOLE_PORT:-5173}:80"
+    depends_on:
+      - academic-pms
+      - ota-a-simulator
+      - ota-b-simulator
+
 volumes:
   postgres-data:
