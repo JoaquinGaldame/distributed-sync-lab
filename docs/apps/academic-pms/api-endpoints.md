@@ -25,6 +25,23 @@ Esta guía usa `http://localhost:5080`. Iniciá PostgreSQL y la API como indica 
 | `PUT` | `/properties/{propertyId}/publications/{channelId}/operations/{operationId}/result` | Registra el resultado conocido de un comando solicitado. |
 | `POST` | `/imports/inside-airbnb` | Carga el CSV elegido; ver [guía de importación](importacion-inside-airbnb.md). |
 | `POST` | `/imports/inside-airbnb/calendar` | Carga `calendar.csv` después de importar las propiedades. |
+| `POST` | `/experimental-scenarios/pms-v1/initialize` | Genera datos de prueba para los alojamientos importados pendientes, por lotes. |
+
+## Inicializar el escenario experimental en Postman
+
+Con Academic PMS levantado y el esquema PMS v2 aplicado, abrí una solicitud **POST** y elegí **Body → none**. Para procesar solo hasta 5.000 pendientes en esa llamada, usá:
+
+```text
+http://localhost:5080/experimental-scenarios/pms-v1/initialize?batchSize=5000&maxProperties=5000
+```
+
+`batchSize` indica cuántos pendientes se guardan en una transacción y vale 5.000 por defecto. `maxProperties` limita el total de esa solicitud. Ambos parámetros deben ser enteros positivos. Al omitir `maxProperties`, el PMS sigue hasta agotar los pendientes de la llamada. Por ejemplo:
+
+```text
+http://localhost:5080/experimental-scenarios/pms-v1/initialize?batchSize=10000
+```
+
+Si quedaban 2.000 pendientes, el PMS confirma un lote de 2.000 y devuelve `200 OK`. La respuesta incluye `totalImportedProperties`, `pendingAtStart`, `propertiesConsidered`, `pendingRemaining`, `batchesCommitted` y los contadores de creación. Al repetir la llamada sobre el mismo snapshot, observá que solo se procesan los que quedaron pendientes. Una vez completada la población, todos los contadores de esa llamada quedan en cero, salvo el total importado. Si otra inicialización está en curso, el PMS devuelve `409 Conflict`.
 
 ## Crear una propiedad manual
 

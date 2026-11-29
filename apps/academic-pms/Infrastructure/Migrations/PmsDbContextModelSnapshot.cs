@@ -123,6 +123,250 @@ namespace AcademicPms.Infrastructure.Migrations
                         });
                 });
 
+            modelBuilder.Entity("AcademicPms.Domain.ExperimentalDataProvenance", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("EntityId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("entity_id");
+
+                    b.Property<string>("EntityType")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("entity_type");
+
+                    b.Property<string>("RuleVersion")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("rule_version");
+
+                    b.Property<string>("ScenarioKey")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)")
+                        .HasColumnName("scenario_key");
+
+                    b.Property<string>("Seed")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("seed");
+
+                    b.Property<string>("SourceSnapshot")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("source_snapshot");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ScenarioKey")
+                        .IsUnique();
+
+                    b.HasIndex("EntityType", "EntityId");
+
+                    b.ToTable("experimental_data_provenance", (string)null);
+                });
+
+            modelBuilder.Entity("AcademicPms.Domain.MaintenanceOrder", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateOnly>("EndsOn")
+                        .HasColumnType("date")
+                        .HasColumnName("ends_on");
+
+                    b.Property<string>("PropertyId")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("property_id");
+
+                    b.Property<Guid?>("ResourceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("resource_id");
+
+                    b.Property<string>("ScenarioKey")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)")
+                        .HasColumnName("scenario_key");
+
+                    b.Property<DateOnly>("StartsOn")
+                        .HasColumnType("date")
+                        .HasColumnName("starts_on");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("status");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("title");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ScenarioKey")
+                        .IsUnique();
+
+                    b.HasIndex("ResourceId", "PropertyId");
+
+                    b.HasIndex("PropertyId", "StartsOn", "EndsOn");
+
+                    b.ToTable("maintenance_orders", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_maintenance_orders_dates", "ends_on > starts_on");
+
+                            t.HasCheckConstraint("CK_maintenance_orders_status", "status IN ('Scheduled','InProgress','Completed','Cancelled')");
+                        });
+                });
+
+            modelBuilder.Entity("AcademicPms.Domain.OperationalChange", b =>
+                {
+                    b.Property<long>("Sequence")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("sequence");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Sequence"));
+
+                    b.Property<string>("ChangeKind")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasColumnName("change_kind");
+
+                    b.Property<DateOnly>("EndsOn")
+                        .HasColumnType("date")
+                        .HasColumnName("ends_on");
+
+                    b.Property<Guid>("EventId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("event_id");
+
+                    b.Property<DateTime>("OccurredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("occurred_at");
+
+                    b.Property<string>("PropertyId")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("property_id");
+
+                    b.Property<Guid?>("ResourceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("resource_id");
+
+                    b.Property<DateOnly>("StartsOn")
+                        .HasColumnType("date")
+                        .HasColumnName("starts_on");
+
+                    b.HasKey("Sequence");
+
+                    b.HasIndex("EventId")
+                        .IsUnique();
+
+                    b.HasIndex("PropertyId", "Sequence");
+
+                    b.HasIndex("ResourceId", "PropertyId");
+
+                    b.ToTable("operational_changes", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_operational_changes_dates", "ends_on > starts_on");
+
+                            t.HasCheckConstraint("CK_operational_changes_kind", "change_kind IN ('CalendarSnapshotImported','RateDefined','ReservationCreated','MaintenanceScheduled')");
+                        });
+                });
+
+            modelBuilder.Entity("AcademicPms.Domain.PmsRate", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("CurrencyCode")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)")
+                        .HasColumnName("currency_code");
+
+                    b.Property<DateOnly>("EndsOn")
+                        .HasColumnType("date")
+                        .HasColumnName("ends_on");
+
+                    b.Property<decimal>("NightlyAmount")
+                        .HasPrecision(14, 2)
+                        .HasColumnType("numeric(14,2)")
+                        .HasColumnName("nightly_amount");
+
+                    b.Property<string>("PropertyId")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("property_id");
+
+                    b.Property<Guid?>("ResourceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("resource_id");
+
+                    b.Property<string>("ScenarioKey")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)")
+                        .HasColumnName("scenario_key");
+
+                    b.Property<DateOnly>("StartsOn")
+                        .HasColumnType("date")
+                        .HasColumnName("starts_on");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ScenarioKey")
+                        .IsUnique();
+
+                    b.HasIndex("ResourceId", "PropertyId");
+
+                    b.HasIndex("PropertyId", "StartsOn", "EndsOn");
+
+                    b.ToTable("pms_rates", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_pms_rates_amount", "nightly_amount >= 0");
+
+                            t.HasCheckConstraint("CK_pms_rates_currency", "currency_code ~ '^[A-Z]{3}$'");
+
+                            t.HasCheckConstraint("CK_pms_rates_dates", "ends_on > starts_on");
+                        });
+                });
+
             modelBuilder.Entity("AcademicPms.Domain.PropertyChange", b =>
                 {
                     b.Property<long>("Sequence")
@@ -207,6 +451,60 @@ namespace AcademicPms.Infrastructure.Migrations
                     b.ToTable("property_changes", (string)null);
                 });
 
+            modelBuilder.Entity("AcademicPms.Domain.PropertyResource", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_active");
+
+                    b.Property<bool>("IsReservable")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_reservable");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("name");
+
+                    b.Property<Guid?>("ParentResourceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("parent_resource_id");
+
+                    b.Property<string>("PropertyId")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("property_id");
+
+                    b.Property<string>("ResourceKey")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("resource_key");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ParentResourceId", "PropertyId");
+
+                    b.HasIndex("PropertyId", "ResourceKey")
+                        .IsUnique();
+
+                    b.ToTable("property_resources", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_property_resources_parent_not_self", "parent_resource_id IS NULL OR parent_resource_id <> id");
+                        });
+                });
+
             modelBuilder.Entity("AcademicPms.Domain.Publication", b =>
                 {
                     b.Property<string>("PropertyId")
@@ -243,6 +541,170 @@ namespace AcademicPms.Infrastructure.Migrations
                     b.HasIndex("ChannelId", "Published");
 
                     b.ToTable("publications", (string)null);
+                });
+
+            modelBuilder.Entity("AcademicPms.Domain.PublicationOperation", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<long>("ChannelId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("channel_id");
+
+                    b.Property<DateTime?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("completed_at");
+
+                    b.Property<string>("ExternalPropertyId")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("external_property_id");
+
+                    b.Property<string>("ObservedState")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("observed_state");
+
+                    b.Property<string>("Operation")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("operation");
+
+                    b.Property<Guid>("OperationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("operation_id");
+
+                    b.Property<string>("PropertyId")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("property_id");
+
+                    b.Property<DateTime>("RequestedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("requested_at");
+
+                    b.Property<string>("ResultCode")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("result_code");
+
+                    b.Property<string>("ResultMessage")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("result_message");
+
+                    b.Property<long>("Sequence")
+                        .HasColumnType("bigint")
+                        .HasColumnName("sequence");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("status");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OperationId")
+                        .IsUnique();
+
+                    b.HasIndex("PropertyId", "ChannelId", "Sequence")
+                        .IsUnique();
+
+                    b.ToTable("publication_operations", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_publication_operations_kind", "operation IN ('Publish','Close','Open','Remove')");
+
+                            t.HasCheckConstraint("CK_publication_operations_observed_state", "observed_state IS NULL OR observed_state IN ('Absent','Published','Closed','Removed')");
+
+                            t.HasCheckConstraint("CK_publication_operations_status", "status IN ('Requested','Succeeded','Failed','OutcomeUnknown')");
+                        });
+                });
+
+            modelBuilder.Entity("AcademicPms.Domain.Reservation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<decimal?>("AgreedAmount")
+                        .HasPrecision(14, 2)
+                        .HasColumnType("numeric(14,2)")
+                        .HasColumnName("agreed_amount");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("CurrencyCode")
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)")
+                        .HasColumnName("currency_code");
+
+                    b.Property<DateOnly>("EndsOn")
+                        .HasColumnType("date")
+                        .HasColumnName("ends_on");
+
+                    b.Property<int>("GuestCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("guest_count");
+
+                    b.Property<string>("PropertyId")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("property_id");
+
+                    b.Property<Guid?>("ResourceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("resource_id");
+
+                    b.Property<string>("ScenarioKey")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)")
+                        .HasColumnName("scenario_key");
+
+                    b.Property<DateOnly>("StartsOn")
+                        .HasColumnType("date")
+                        .HasColumnName("starts_on");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("status");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ScenarioKey")
+                        .IsUnique();
+
+                    b.HasIndex("ResourceId", "PropertyId");
+
+                    b.HasIndex("PropertyId", "StartsOn", "EndsOn");
+
+                    b.ToTable("reservations", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_reservations_agreed_amount", "agreed_amount IS NULL OR agreed_amount >= 0");
+
+                            t.HasCheckConstraint("CK_reservations_agreed_price_pair", "(agreed_amount IS NULL) = (currency_code IS NULL)");
+
+                            t.HasCheckConstraint("CK_reservations_currency", "currency_code IS NULL OR currency_code ~ '^[A-Z]{3}$'");
+
+                            t.HasCheckConstraint("CK_reservations_dates", "ends_on > starts_on");
+
+                            t.HasCheckConstraint("CK_reservations_guest_count", "guest_count > 0");
+
+                            t.HasCheckConstraint("CK_reservations_status", "status IN ('Requested','Confirmed','CheckedIn','Completed','Cancelled','Rejected')");
+                        });
                 });
 
             modelBuilder.Entity("Property", b =>
@@ -318,6 +780,66 @@ namespace AcademicPms.Infrastructure.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("AcademicPms.Domain.MaintenanceOrder", b =>
+                {
+                    b.HasOne("Property", null)
+                        .WithMany()
+                        .HasForeignKey("PropertyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AcademicPms.Domain.PropertyResource", null)
+                        .WithMany()
+                        .HasForeignKey("ResourceId", "PropertyId")
+                        .HasPrincipalKey("Id", "PropertyId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("AcademicPms.Domain.OperationalChange", b =>
+                {
+                    b.HasOne("Property", null)
+                        .WithMany()
+                        .HasForeignKey("PropertyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AcademicPms.Domain.PropertyResource", null)
+                        .WithMany()
+                        .HasForeignKey("ResourceId", "PropertyId")
+                        .HasPrincipalKey("Id", "PropertyId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("AcademicPms.Domain.PmsRate", b =>
+                {
+                    b.HasOne("Property", null)
+                        .WithMany()
+                        .HasForeignKey("PropertyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AcademicPms.Domain.PropertyResource", null)
+                        .WithMany()
+                        .HasForeignKey("ResourceId", "PropertyId")
+                        .HasPrincipalKey("Id", "PropertyId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("AcademicPms.Domain.PropertyResource", b =>
+                {
+                    b.HasOne("Property", null)
+                        .WithMany()
+                        .HasForeignKey("PropertyId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("AcademicPms.Domain.PropertyResource", null)
+                        .WithMany()
+                        .HasForeignKey("ParentResourceId", "PropertyId")
+                        .HasPrincipalKey("Id", "PropertyId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
             modelBuilder.Entity("AcademicPms.Domain.Publication", b =>
                 {
                     b.HasOne("AcademicPms.Domain.Channel", null)
@@ -331,6 +853,30 @@ namespace AcademicPms.Infrastructure.Migrations
                         .HasForeignKey("PropertyId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("AcademicPms.Domain.PublicationOperation", b =>
+                {
+                    b.HasOne("AcademicPms.Domain.Publication", null)
+                        .WithMany()
+                        .HasForeignKey("PropertyId", "ChannelId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AcademicPms.Domain.Reservation", b =>
+                {
+                    b.HasOne("Property", null)
+                        .WithMany()
+                        .HasForeignKey("PropertyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AcademicPms.Domain.PropertyResource", null)
+                        .WithMany()
+                        .HasForeignKey("ResourceId", "PropertyId")
+                        .HasPrincipalKey("Id", "PropertyId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 #pragma warning restore 612, 618
         }

@@ -15,286 +15,347 @@ public sealed record ExperimentalScenarioResult(
     int RatesCreated,
     int ReservationsCreated,
     int MaintenanceOrdersCreated,
-    int PropertiesWithoutUsableCalendar);
+    int PropertiesWithoutUsableCalendar,
+    int TotalImportedProperties,
+    int PendingAtStart,
+    int PendingRemaining,
+    int BatchesCommitted,
+    int PropertiesWithoutCalendar,
+    int PropertiesWithoutAvailableDates,
+    int PropertiesWithoutSuitableStay);
+
+internal sealed class ExperimentalScenarioConflictException(string message) : Exception(message);
 
 /// <summary>
-/// Creates a small, repeatable PMS-owned scenario from rows already stored in
-/// Academic PMS. It never interprets unavailable source dates as bookings or
-/// maintenance and never reads another file.
+/// Generates a repeatable PMS scenario from the imported snapshot, committing one batch at a time.
 /// </summary>
 public sealed class ExperimentalPmsScenarioService(PmsDbContext db)
 {
     public const string RuleVersion = "academic-pms-scenario-v1";
+    public const int DefaultBatchSize = 5_000;
+    private const int CalendarReadSize = 250;
+    private const long ScenarioLockKey = 0x41434144504D5301;
     private const string Seed = "academic-pms-scenario-seed-2026-01";
-    private const int PropertyLimit = 100;
+    private const string Completed = "ScenarioPropertyEvaluated";
+    private const string WithoutCalendar = "ScenarioPropertyWithoutCalendar";
+    private const string WithoutAvailableDates = "ScenarioPropertyWithoutAvailableDates";
+    private const string WithoutSuitableStay = "ScenarioPropertyWithoutSuitableStay";
     private const string SourceSnapshot =
         "Inside Airbnb Buenos Aires 2026-06-29; listings sha256 845472c69e282ba85caf651c918701f0ae81b86e123b238f1eec8ef176e28a00; calendar sha256 610564cebd7c2224006ebc7d4d090c8949aa3fd1c299e41134113050a2ef5d38";
 
-    public async Task<ExperimentalScenarioResult> InitializeAsync(CancellationToken ct)
+    private static readonly string CompletionPrefix =
+        $"{RuleVersion}:evaluated:{StableGuid(SourceSnapshot):N}:";
+
+    public async Task<ExperimentalScenarioResult> InitializeAsync(
+        int batchSize, int? maxProperties, CancellationToken ct)
     {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(batchSize);
+        if (maxProperties is int maximum)
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximum);
+
         db.Database.SetCommandTimeout(TimeSpan.FromMinutes(5));
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        var selected = await db.Properties
-            .AsNoTracking()
-            .OrderBy(x => x.Id)
-            .Take(PropertyLimit)
-            .Select(x => new { x.Id, x.SourceListingId })
-            .ToListAsync(ct);
-
-        if (selected.Count == 0)
-            throw new InvalidOperationException("Primero se deben importar propiedades en Academic PMS.");
-
-        var propertyIds = selected.Select(x => x.Id).ToArray();
-        var resourceIds = selected
-            .Select(x => StableGuid(ScenarioKey("resource", x.Id)))
-            .ToArray();
-        var rateIds = selected
-            .Select(x => StableGuid(ScenarioKey("rate", x.Id)))
-            .ToArray();
-        var reservationIds = selected
-            .Where((_, index) => index % 4 == 0)
-            .Select(x => StableGuid(ScenarioKey("reservation", x.Id)))
-            .ToArray();
-        var maintenanceIds = selected
-            .Where((_, index) => index % 4 == 1)
-            .Select(x => StableGuid(ScenarioKey("maintenance", x.Id)))
-            .ToArray();
-        var existingResourceIds = (await db.PropertyResources.AsNoTracking()
-                .Where(x => resourceIds.Contains(x.Id)).Select(x => x.Id).ToListAsync(ct))
-            .ToHashSet();
-        var existingRateIds = (await db.PmsRates.AsNoTracking()
-                .Where(x => rateIds.Contains(x.Id)).Select(x => x.Id).ToListAsync(ct))
-            .ToHashSet();
-        var existingReservationIds = (await db.Reservations.AsNoTracking()
-                .Where(x => reservationIds.Contains(x.Id)).Select(x => x.Id).ToListAsync(ct))
-            .ToHashSet();
-        var existingMaintenanceIds = (await db.MaintenanceOrders.AsNoTracking()
-                .Where(x => maintenanceIds.Contains(x.Id)).Select(x => x.Id).ToListAsync(ct))
-            .ToHashSet();
-        var calendarRows = await db.CalendarDays
-            .AsNoTracking()
-            .Where(x => propertyIds.Contains(x.PropertyId))
-            .OrderBy(x => x.PropertyId)
-            .ThenBy(x => x.Date)
-            .ToListAsync(ct);
-        var calendarByProperty = calendarRows
-            .GroupBy(x => x.PropertyId)
-            .ToDictionary(x => x.Key, x => x.ToArray(), StringComparer.Ordinal);
-
-        var resourceCount = 0;
-        var rateCount = 0;
-        var reservationCount = 0;
-        var maintenanceCount = 0;
-        var noUsableCalendarCount = 0;
-        var now = DateTime.UtcNow;
-        var eventIds = (await db.OperationalChanges
-                .AsNoTracking()
-                .Select(x => x.EventId)
-                .ToListAsync(ct))
-            .ToHashSet();
-        var calendarSnapshotEventsAdded = 0;
-        var calendarPropertyCount = await db.CalendarDays
-            .Select(x => x.PropertyId)
-            .Distinct()
-            .CountAsync(ct);
-        var existingCalendarEventCount = await db.OperationalChanges
-            .CountAsync(x => x.ChangeKind == "CalendarSnapshotImported", ct);
-
-        // Existing v1 databases already contain the imported calendar but did
-        // not have this v2 event stream. Backfill one signal per property from
-        // the stored rows; no source file is needed or re-read.
-        if (existingCalendarEventCount < calendarPropertyCount)
+        await db.Database.OpenConnectionAsync(ct);
+        try
         {
-            var ranges = await db.CalendarDays
-                .AsNoTracking()
-                .GroupBy(x => x.PropertyId)
-                .Select(group => new
-                {
-                    PropertyId = group.Key,
-                    StartsOn = group.Min(x => x.Date),
-                    LastDate = group.Max(x => x.Date)
-                })
-                .ToListAsync(ct);
+            // A session lock spans commits and prevents competing runs across PMS instances.
+            var acquired = await db.Database.SqlQuery<bool>(
+                $"""SELECT pg_try_advisory_lock({ScenarioLockKey}) AS "Value" """).SingleAsync(ct);
+            if (!acquired)
+                throw new ExperimentalScenarioConflictException("Ya hay una inicialización del escenario en curso.");
 
-            foreach (var range in ranges)
+            try
             {
-                var eventId = StableCalendarEventId(range.PropertyId);
-                if (!eventIds.Add(eventId))
-                    continue;
-
-                db.OperationalChanges.Add(new OperationalChange
-                {
-                    EventId = eventId,
-                    PropertyId = range.PropertyId,
-                    ChangeKind = "CalendarSnapshotImported",
-                    StartsOn = range.StartsOn,
-                    EndsOn = range.LastDate.AddDays(1),
-                    OccurredAt = now
-                });
-                calendarSnapshotEventsAdded++;
+                return await InitializePendingAsync(batchSize, maxProperties, ct);
+            }
+            finally
+            {
+                await db.Database.SqlQuery<bool>(
+                    $"""SELECT pg_advisory_unlock({ScenarioLockKey}) AS "Value" """).SingleAsync(CancellationToken.None);
             }
         }
+        finally
+        {
+            await db.Database.CloseConnectionAsync();
+        }
+    }
 
-        foreach (var (property, index) in selected.Select((property, index) => (property, index)))
+    private async Task<ExperimentalScenarioResult> InitializePendingAsync(
+        int batchSize, int? maxProperties, CancellationToken ct)
+    {
+        // The importer sets both identity fields to the Inside Airbnb listing ID.
+        var importedIds = await db.Properties
+            .AsNoTracking()
+            .Where(x => x.SourceListingId != null && x.Id == x.SourceListingId)
+            .OrderBy(x => x.Id)
+            .Select(x => x.Id)
+            .ToListAsync(ct);
+
+        if (importedIds.Count == 0)
+            throw new ExperimentalScenarioConflictException("Primero se deben importar propiedades en Academic PMS.");
+
+        var evaluations = await db.ExperimentalDataProvenance
+            .AsNoTracking()
+            .Where(x => x.ScenarioKey.StartsWith(CompletionPrefix))
+            .Select(x => new { PropertyId = x.EntityId, Outcome = x.EntityType })
+            .ToDictionaryAsync(x => x.PropertyId, x => x.Outcome, StringComparer.Ordinal, ct);
+
+        // A listing evaluated before calendar import becomes pending once observations arrive.
+        var previouslyWithoutCalendar = evaluations
+            .Where(x => x.Value == WithoutCalendar)
+            .Select(x => x.Key)
+            .ToArray();
+        var nowWithCalendar = new HashSet<string>(StringComparer.Ordinal);
+        if (previouslyWithoutCalendar.Length > 0)
+        {
+            nowWithCalendar = await db.Properties
+                .Where(x => previouslyWithoutCalendar.Contains(x.Id)
+                    && db.CalendarDays.Any(day => day.PropertyId == x.Id))
+                .Select(x => x.Id)
+                .ToHashSetAsync(StringComparer.Ordinal, ct);
+        }
+
+        var pending = importedIds
+            .Select((id, index) => new ScenarioProperty(id, index))
+            .Where(x => !evaluations.ContainsKey(x.Id) || nowWithCalendar.Contains(x.Id))
+            .ToArray();
+
+        var counts = new ScenarioCounts();
+        var propertiesProcessed = 0;
+        var batchesCommitted = 0;
+        foreach (var batch in pending.Take(maxProperties ?? pending.Length).Chunk(batchSize))
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
+            // Limit materialization independently of the requested commit size.
+            foreach (var page in batch.Chunk(CalendarReadSize))
+            {
+                await PreparePageAsync(page, nowWithCalendar, counts, ct);
+                await db.SaveChangesAsync(ct);
+                db.ChangeTracker.Clear();
+            }
+
+            await transaction.CommitAsync(ct);
+            propertiesProcessed += batch.Length;
+            batchesCommitted++;
+        }
+
+        return new(RuleVersion, propertiesProcessed, counts.CalendarEvents, counts.Resources, counts.Rates,
+            counts.Reservations, counts.MaintenanceOrders, counts.WithoutCalendar + counts.WithoutAvailableDates,
+            importedIds.Count, pending.Length, pending.Length - propertiesProcessed, batchesCommitted,
+            counts.WithoutCalendar, counts.WithoutAvailableDates, counts.WithoutSuitableStay);
+    }
+
+    private async Task PreparePageAsync(
+        ScenarioProperty[] properties, HashSet<string> reevaluations, ScenarioCounts counts, CancellationToken ct)
+    {
+        var propertyIds = properties.Select(x => x.Id).ToArray();
+        var resourceIds = properties.Select(x => StableGuid(ScenarioKey("resource", x.Id))).ToArray();
+        var rateIds = properties.Select(x => StableGuid(ScenarioKey("rate", x.Id))).ToArray();
+        var reservationIds = properties.Select(x => StableGuid(ScenarioKey("reservation", x.Id))).ToArray();
+        var maintenanceIds = properties.Select(x => StableGuid(ScenarioKey("maintenance", x.Id))).ToArray();
+        var calendarEventIds = propertyIds.Select(StableCalendarEventId).ToArray();
+        var reevaluationKeys = properties.Where(x => reevaluations.Contains(x.Id))
+            .Select(x => CompletionPrefix + x.Id).ToArray();
+
+        var existingResources = await db.PropertyResources
+            .Where(x => resourceIds.Contains(x.Id)).Select(x => x.Id).ToHashSetAsync(ct);
+        var existingRates = await db.PmsRates
+            .Where(x => rateIds.Contains(x.Id)).Select(x => x.Id).ToHashSetAsync(ct);
+        var existingReservations = await db.Reservations
+            .Where(x => reservationIds.Contains(x.Id)).Select(x => x.Id).ToHashSetAsync(ct);
+        var existingMaintenance = await db.MaintenanceOrders
+            .Where(x => maintenanceIds.Contains(x.Id)).Select(x => x.Id).ToHashSetAsync(ct);
+        var existingCalendarEvents = await db.OperationalChanges
+            .Where(x => calendarEventIds.Contains(x.EventId)).Select(x => x.EventId).ToHashSetAsync(ct);
+        var completionRows = await db.ExperimentalDataProvenance
+            .Where(x => reevaluationKeys.Contains(x.ScenarioKey))
+            .ToDictionaryAsync(x => x.EntityId, StringComparer.Ordinal, ct);
+        var calendarRows = await db.CalendarDays.AsNoTracking()
+            .Where(x => propertyIds.Contains(x.PropertyId))
+            .OrderBy(x => x.Date)
+            .ToListAsync(ct);
+        var calendar = calendarRows.ToLookup(x => x.PropertyId, StringComparer.Ordinal);
+        var now = DateTime.UtcNow;
+
+        for (var index = 0; index < properties.Length; index++)
         {
             ct.ThrowIfCancellationRequested();
-            if (!calendarByProperty.TryGetValue(property.Id, out var days) || days.Length == 0)
+            var property = properties[index];
+            var days = calendar[property.Id].ToArray();
+            var outcome = Evaluate();
+            if (completionRows.TryGetValue(property.Id, out var completion))
             {
-                noUsableCalendarCount++;
-                continue;
+                completion.EntityType = outcome;
+                completion.CreatedAt = now;
+            }
+            else
+            {
+                AddProvenance(CompletionPrefix + property.Id, outcome, property.Id, now);
             }
 
-            var resourceKey = ScenarioKey("resource", property.Id);
-            var resourceId = StableGuid(resourceKey);
-            if (existingResourceIds.Add(resourceId))
+            string Evaluate()
             {
-                db.PropertyResources.Add(new PropertyResource
+                if (days.Length == 0)
                 {
-                    Id = resourceId,
-                    PropertyId = property.Id,
-                    ResourceKey = "academic-pms-scenario-v1-primary",
-                    Name = "Recurso reservable sintético",
-                    IsReservable = true,
-                    IsActive = true,
-                    CreatedAt = now
-                });
-                AddProvenance(resourceKey, "PropertyResource", resourceId.ToString(), now);
-                resourceCount++;
-            }
-
-            var firstAvailable = days.FirstOrDefault(x => x.IsAvailable);
-            if (firstAvailable is null)
-            {
-                noUsableCalendarCount++;
-                continue;
-            }
-
-            var rateKey = ScenarioKey("rate", property.Id);
-            var amount = SyntheticAmount(property.SourceListingId ?? property.Id);
-            if (existingRateIds.Add(StableGuid(rateKey)))
-            {
-                var rateId = StableGuid(rateKey);
-                db.PmsRates.Add(new PmsRate
-                {
-                    Id = rateId,
-                    PropertyId = property.Id,
-                    ResourceId = resourceId,
-                    StartsOn = firstAvailable.Date,
-                    EndsOn = firstAvailable.Date.AddDays(30),
-                    NightlyAmount = amount,
-                    CurrencyCode = "ARS",
-                    CreatedAt = now,
-                    ScenarioKey = rateKey
-                });
-                AddProvenance(rateKey, "PmsRate", rateId.ToString(), now);
-                AddChange(property.Id, resourceId, "RateDefined", firstAvailable.Date,
-                    firstAvailable.Date.AddDays(30), ScenarioKey("rate-event", property.Id));
-                rateCount++;
-            }
-
-            if (index % 4 == 0)
-            {
-                var stay = FindAvailableStay(days);
-                if (stay is not null)
-                {
-                    var reservationKey = ScenarioKey("reservation", property.Id);
-                    var reservationId = StableGuid(reservationKey);
-                    if (existingReservationIds.Add(reservationId))
-                    {
-                        var nights = stay.Value.EndsOn.DayNumber - stay.Value.StartsOn.DayNumber;
-                        db.Reservations.Add(new Reservation
-                        {
-                            Id = reservationId,
-                            PropertyId = property.Id,
-                            ResourceId = resourceId,
-                            StartsOn = stay.Value.StartsOn,
-                            EndsOn = stay.Value.EndsOn,
-                            Status = "Confirmed",
-                            GuestCount = 2,
-                            AgreedAmount = amount * nights,
-                            CurrencyCode = "ARS",
-                            CreatedAt = now,
-                            ScenarioKey = reservationKey
-                        });
-                        AddProvenance(reservationKey, "Reservation", reservationId.ToString(), now);
-                        AddChange(property.Id, resourceId, "ReservationCreated", stay.Value.StartsOn,
-                            stay.Value.EndsOn, ScenarioKey("reservation-event", property.Id));
-                        reservationCount++;
-                    }
+                    counts.WithoutCalendar++;
+                    return WithoutCalendar;
                 }
-            }
-            else if (index % 4 == 1)
-            {
-                var maintenanceDay = days.FirstOrDefault(x => x.IsAvailable);
-                if (maintenanceDay is not null)
+
+                if (!existingCalendarEvents.Contains(calendarEventIds[index]))
                 {
-                    var maintenanceKey = ScenarioKey("maintenance", property.Id);
-                    var maintenanceId = StableGuid(maintenanceKey);
-                    if (existingMaintenanceIds.Add(maintenanceId))
-                    {
-                        db.MaintenanceOrders.Add(new MaintenanceOrder
-                        {
-                            Id = maintenanceId,
-                            PropertyId = property.Id,
-                            ResourceId = resourceId,
-                            Title = "Mantenimiento sintético del escenario",
-                            Status = "Scheduled",
-                            StartsOn = maintenanceDay.Date,
-                            EndsOn = maintenanceDay.Date.AddDays(1),
-                            CreatedAt = now,
-                            ScenarioKey = maintenanceKey
-                        });
-                        AddProvenance(maintenanceKey, "MaintenanceOrder", maintenanceId.ToString(), now);
-                        AddChange(property.Id, resourceId, "MaintenanceScheduled", maintenanceDay.Date,
-                            maintenanceDay.Date.AddDays(1), ScenarioKey("maintenance-event", property.Id));
-                        maintenanceCount++;
-                    }
+                    AddChange(property.Id, null, "CalendarSnapshotImported", days[0].Date,
+                        days[^1].Date.AddDays(1), calendarEventIds[index], now);
+                    counts.CalendarEvents++;
                 }
-            }
-        }
 
-        await db.SaveChangesAsync(ct);
-        await transaction.CommitAsync(ct);
-        return new(RuleVersion, selected.Count, calendarSnapshotEventsAdded, resourceCount, rateCount,
-            reservationCount, maintenanceCount, noUsableCalendarCount);
-
-        void AddProvenance(string scenarioKey, string entityType, string entityId, DateTime createdAt)
-        {
-            db.ExperimentalDataProvenance.Add(new ExperimentalDataProvenance
-            {
-                ScenarioKey = scenarioKey,
-                RuleVersion = RuleVersion,
-                Seed = Seed,
-                SourceSnapshot = SourceSnapshot,
-                EntityType = entityType,
-                EntityId = entityId,
-                CreatedAt = createdAt
-            });
-        }
-
-        void AddChange(
-            string propertyId,
-            Guid resourceId,
-            string kind,
-            DateOnly startsOn,
-            DateOnly endsOn,
-            string eventKey)
-        {
-            var eventId = StableGuid(eventKey);
-            if (eventIds.Add(eventId))
-            {
-                db.OperationalChanges.Add(new OperationalChange
+                var resourceId = resourceIds[index];
+                if (!existingResources.Contains(resourceId))
                 {
-                    EventId = eventId,
-                    PropertyId = propertyId,
-                    ResourceId = resourceId,
-                    ChangeKind = kind,
-                    StartsOn = startsOn,
-                    EndsOn = endsOn,
-                    OccurredAt = now
-                });
+                    db.PropertyResources.Add(new PropertyResource
+                    {
+                        Id = resourceId,
+                        PropertyId = property.Id,
+                        ResourceKey = "academic-pms-scenario-v1-primary",
+                        Name = "Recurso reservable sintético",
+                        IsReservable = true,
+                        IsActive = true,
+                        CreatedAt = now
+                    });
+                    AddProvenance(ScenarioKey("resource", property.Id), "PropertyResource", resourceId.ToString(), now);
+                    counts.Resources++;
+                }
+
+                var firstAvailable = days.FirstOrDefault(x => x.IsAvailable);
+                if (firstAvailable is null)
+                {
+                    counts.WithoutAvailableDates++;
+                    return WithoutAvailableDates;
+                }
+
+                var amount = SyntheticAmount(property.Id);
+                var rateId = rateIds[index];
+                if (!existingRates.Contains(rateId))
+                {
+                    var rateEndsOn = firstAvailable.Date.AddDays(30);
+                    db.PmsRates.Add(new PmsRate
+                    {
+                        Id = rateId,
+                        PropertyId = property.Id,
+                        ResourceId = resourceId,
+                        StartsOn = firstAvailable.Date,
+                        EndsOn = rateEndsOn,
+                        NightlyAmount = amount,
+                        CurrencyCode = "ARS",
+                        CreatedAt = now,
+                        ScenarioKey = ScenarioKey("rate", property.Id)
+                    });
+                    AddProvenance(ScenarioKey("rate", property.Id), "PmsRate", rateId.ToString(), now);
+                    AddChange(property.Id, resourceId, "RateDefined", firstAvailable.Date,
+                        rateEndsOn, StableGuid(ScenarioKey("rate-event", property.Id)), now);
+                    counts.Rates++;
+                }
+
+                // Keep fixtures already generated by the original run even if cohort membership differed.
+                var reservationId = reservationIds[index];
+                var maintenanceId = maintenanceIds[index];
+                if (existingReservations.Contains(reservationId) || existingMaintenance.Contains(maintenanceId))
+                    return Completed;
+
+                if (property.Ordinal % 4 == 0)
+                {
+                    var stay = FindAvailableStay(days);
+                    if (stay is null)
+                    {
+                        counts.WithoutSuitableStay++;
+                        return WithoutSuitableStay;
+                    }
+
+                    var (startsOn, endsOn) = stay.Value;
+                    db.Reservations.Add(new Reservation
+                    {
+                        Id = reservationId,
+                        PropertyId = property.Id,
+                        ResourceId = resourceId,
+                        StartsOn = startsOn,
+                        EndsOn = endsOn,
+                        Status = "Confirmed",
+                        GuestCount = 2,
+                        AgreedAmount = amount * (endsOn.DayNumber - startsOn.DayNumber),
+                        CurrencyCode = "ARS",
+                        CreatedAt = now,
+                        ScenarioKey = ScenarioKey("reservation", property.Id)
+                    });
+                    AddProvenance(ScenarioKey("reservation", property.Id), "Reservation", reservationId.ToString(), now);
+                    AddChange(property.Id, resourceId, "ReservationCreated", startsOn,
+                        endsOn, StableGuid(ScenarioKey("reservation-event", property.Id)), now);
+                    counts.Reservations++;
+                }
+                else if (property.Ordinal % 4 == 1)
+                {
+                    var endsOn = firstAvailable.Date.AddDays(1);
+                    db.MaintenanceOrders.Add(new MaintenanceOrder
+                    {
+                        Id = maintenanceId,
+                        PropertyId = property.Id,
+                        ResourceId = resourceId,
+                        Title = "Mantenimiento sintético del escenario",
+                        Status = "Scheduled",
+                        StartsOn = firstAvailable.Date,
+                        EndsOn = endsOn,
+                        CreatedAt = now,
+                        ScenarioKey = ScenarioKey("maintenance", property.Id)
+                    });
+                    AddProvenance(ScenarioKey("maintenance", property.Id), "MaintenanceOrder", maintenanceId.ToString(), now);
+                    AddChange(property.Id, resourceId, "MaintenanceScheduled", firstAvailable.Date,
+                        endsOn, StableGuid(ScenarioKey("maintenance-event", property.Id)), now);
+                    counts.MaintenanceOrders++;
+                }
+
+                return Completed;
             }
         }
+    }
+
+    private void AddProvenance(string scenarioKey, string entityType, string entityId, DateTime createdAt)
+    {
+        db.ExperimentalDataProvenance.Add(new ExperimentalDataProvenance
+        {
+            ScenarioKey = scenarioKey,
+            RuleVersion = RuleVersion,
+            Seed = Seed,
+            SourceSnapshot = SourceSnapshot,
+            EntityType = entityType,
+            EntityId = entityId,
+            CreatedAt = createdAt
+        });
+    }
+
+    private void AddChange(string propertyId, Guid? resourceId, string kind, DateOnly startsOn, DateOnly endsOn,
+        Guid eventId, DateTime occurredAt)
+    {
+        db.OperationalChanges.Add(new OperationalChange
+        {
+            EventId = eventId,
+            PropertyId = propertyId,
+            ResourceId = resourceId,
+            ChangeKind = kind,
+            StartsOn = startsOn,
+            EndsOn = endsOn,
+            OccurredAt = occurredAt
+        });
+    }
+
+    private sealed record ScenarioProperty(string Id, int Ordinal);
+
+    private sealed class ScenarioCounts
+    {
+        public int CalendarEvents { get; set; }
+        public int Resources { get; set; }
+        public int Rates { get; set; }
+        public int Reservations { get; set; }
+        public int MaintenanceOrders { get; set; }
+        public int WithoutCalendar { get; set; }
+        public int WithoutAvailableDates { get; set; }
+        public int WithoutSuitableStay { get; set; }
     }
 
     private static (DateOnly StartsOn, DateOnly EndsOn)? FindAvailableStay(
@@ -309,8 +370,7 @@ public sealed class ExperimentalPmsScenarioService(PmsDbContext db)
             var requiredNights = Math.Max(first.MinimumNights, 1);
             if (first.MaximumNights > 0 && requiredNights > first.MaximumNights)
                 continue;
-            var endIndex = start + requiredNights;
-            if (endIndex >= days.Count)
+            if (requiredNights > days.Count - start)
                 continue;
 
             var consecutive = true;

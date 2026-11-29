@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using AcademicPms.Application;
 using Microsoft.AspNetCore.Mvc;
 
@@ -9,20 +10,22 @@ public sealed class ExperimentalPmsScenariosController(
     ExperimentalPmsScenarioService scenarios) : ControllerBase
 {
     /// <summary>
-    /// Generates the documented deterministic PMS fixture from existing DB
-    /// rows. Repeating the request does not create duplicate scenario records.
+    /// Processes pending properties from the imported snapshot in configurable batches.
     /// </summary>
     [HttpPost("initialize")]
     [ProducesResponseType<ExperimentalScenarioResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<ExperimentalScenarioResult>> Initialize(
-        CancellationToken ct)
+        CancellationToken ct,
+        [FromQuery, Range(1, int.MaxValue)] int batchSize = ExperimentalPmsScenarioService.DefaultBatchSize,
+        [FromQuery, Range(1, int.MaxValue)] int? maxProperties = null)
     {
         try
         {
-            return Ok(await scenarios.InitializeAsync(ct));
+            return Ok(await scenarios.InitializeAsync(batchSize, maxProperties, ct));
         }
-        catch (InvalidOperationException ex)
+        catch (ExperimentalScenarioConflictException ex)
         {
             return Conflict(new ProblemDetails
             {

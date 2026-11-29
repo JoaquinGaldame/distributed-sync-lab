@@ -35,19 +35,23 @@ El calendario fuente sigue en alcance de alojamiento porque la fuente no identif
 
 ## Fixture determinista sin otra importación
 
-El endpoint `POST /experimental-scenarios/pms-v1/initialize` ejecuta la regla `academic-pms-scenario-v1` sobre filas ya almacenadas:
+El endpoint `POST /experimental-scenarios/pms-v1/initialize` ejecuta la regla `academic-pms-scenario-v1` sobre filas ya almacenadas.
 
-1. Selecciona hasta 100 propiedades en orden lexicográfico por ID de PMS.
-2. Para cada propiedad seleccionada que ya tenga calendario, crea un recurso reservable sintético con una clave y un UUID deterministas.
+1. Enumera la población importada por ID de PMS. La carga de Inside Airbnb usa el mismo valor en `properties.id` y `properties.source_listing_id`; el escenario usa ese criterio para delimitar la población. La posición para asignar reservas y mantenimientos se calcula sobre esa población completa.
+2. Selecciona los alojamientos pendientes y, para cada uno que ya tenga calendario, crea un recurso reservable sintético con una clave y un UUID deterministas.
 3. Si hay al menos un día observado como disponible, crea una tarifa sintética de 30 días. Usa la semilla `academic-pms-scenario-seed-2026-01`, el `sourceRecordId` (o el ID PMS si falta) y `:rate`. El importe es `50.000 + (primeros cuatro bytes big-endian de SHA-256 de esa cadena módulo 200.001)`, entre ARS 50.000 y 250.000; `ARS` es un valor de fixture, no un dato inferido.
 4. Para cada cuarto elemento de la selección (índice divisible por cuatro), intenta crear una reserva confirmada sintética en el primer tramo consecutivo de días observados como disponibles que satisfaga la estancia mínima fuente. Su importe acordado es la tarifa sintética multiplicada por las noches.
 5. Para el elemento siguiente (índice con resto uno al dividir por cuatro), intenta crear una orden de mantenimiento sintética de un día sobre una fecha observada como disponible.
-6. Si el flujo operativo necesita señales iniciales de calendario, el endpoint agrupa el calendario que ya está almacenado y agrega un evento `CalendarSnapshotImported` por alojamiento. No vuelve a leer ni importar el CSV.
-7. Guarda procedencia y cambios operativos en una misma transacción. Las claves estables evitan duplicados al repetir la solicitud.
+6. Agrega el evento `CalendarSnapshotImported` para el calendario almacenado del alojamiento si falta. Las claves estables permiten reutilizar los eventos y datos sintéticos de ejecuciones anteriores.
+7. Guarda filas sintéticas, cambios operativos y marcas de evaluación en una sola transacción por lote. Las marcas viven en `experimental_data_provenance` y distinguen los alojamientos sin calendario, sin días disponibles o sin una estancia apta para la reserva.
 
 La selección de fechas solo hace que el escenario sea ejecutable; no afirma que ocurrieran reservas o mantenimientos reales. El calendario importado no se modifica. Los importes, moneda, huésped, estados y tareas creados son datos sintéticos identificados por su procedencia. Si no existe una fecha adecuada, el fixture correspondiente se omite; no se inventa disponibilidad. La respuesta cuenta propiedades sin una fecha observada disponible que permita crear operaciones.
 
-El endpoint requiere que se hayan importado propiedades y calendarios. El resultado informa cuántos eventos del snapshot existente agregó, cuántos recursos, tarifas, reservas y órdenes creó, y cuántas propiedades seleccionadas carecían de una fecha utilizable. La ejecución no corre al iniciar el PMS ni durante una importación.
+El endpoint requiere que se hayan importado propiedades. Para generar datos dependientes de fechas, el alojamiento debe tener calendario. Si una propiedad se evaluó antes de que llegara su calendario, vuelve a quedar pendiente cuando aparecen sus primeras observaciones. Las marcas se vinculan al snapshot de origen documentado. La importación del laboratorio valida el hash del CSV y admite una sola carga de calendario. Una sustitución del snapshot requerirá declarar su nueva identidad antes de reevaluar la población.
+
+`batchSize` indica cuántos alojamientos pendientes se confirman juntos y vale 5.000 por defecto. `maxProperties` permite limitar el total procesado por solicitud. Dentro de cada lote, el servicio lee el calendario por grupos más pequeños para acotar la memoria. El `POST` responde cuando termina el trabajo de esa solicitud. Si falla un lote, se revierten sus filas y marcas. Los lotes confirmados conservan sus marcas y la próxima llamada toma los pendientes. Un bloqueo en PostgreSQL evita inicializaciones simultáneas.
+
+El resultado informa la población importada, los pendientes iniciales y finales, los lotes confirmados, las filas creadas y los motivos de evaluación incompleta. El refactor reutiliza las tablas de PMS v2. Los ejemplos de solicitud están en la [guía de endpoints](../../../apps/academic-pms/api-endpoints.md).
 
 ## Tratamiento de las tablas v1
 
