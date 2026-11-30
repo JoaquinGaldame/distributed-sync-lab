@@ -1,20 +1,16 @@
 using System.Text.Json;
+using Confluent.Kafka;
 using IntegrationsCore.Contracts;
-using RabbitMQ.Client;
-using RabbitMQ.Client.Events;
-using RabbitMQ.Client.Exceptions;
 
 namespace Events;
 
-internal enum Disposition { Pending, Acknowledged, DeadLetter }
+internal enum Disposition { Pending, Acknowledged, DeadLetter, DeadLetterPublished }
 internal sealed record Receipt(PublicationKey Publication, long Sequence, Guid Cycle, Progress Progress,
     int Attempts = 0, Disposition Status = Disposition.Pending);
 
-internal sealed class Consumer(string channelCode, Broker broker, Destination destination, PmsOperations operations,
+internal sealed class Consumer(string channelCode, Kafka kafka, Destination destination, PmsOperations operations,
     ConsumerStore store, ILogger<Consumer> logger) : BackgroundService
 {
-    private readonly SemaphoreSlim gate = new(1);
-
     public static async Task RunAsync(string[] args, string channelCode, Func<IConfigurationSection, JsonHttp, Destination> configure)
     {
         var builder = Host.CreateApplicationBuilder(args);
@@ -23,13 +19,13 @@ internal sealed class Consumer(string channelCode, Broker broker, Destination de
         if (string.IsNullOrWhiteSpace(journalPath))
             throw new ArgumentException("Configurá Destination:JournalPath.");
 
-        builder.Services.AddSingleton<Broker>();
+        builder.Services.AddSingleton<Kafka>();
         builder.Services.AddSingleton(_ => new ConsumerStore(journalPath));
         builder.Services.AddKeyedSingleton<HttpClient>("ota", (_, _) =>
             JsonHttp.CreateClient(settings["SimulatorUrl"], settings.GetValue("HttpTimeoutSeconds", 10)));
         builder.Services.AddKeyedSingleton<HttpClient>("pms", (_, _) =>
             JsonHttp.CreateClient(settings["PmsBaseUrl"], settings.GetValue("PmsTimeoutSeconds", 10)));
-        builder.Services.AddHostedService<Consumer>(services => new(channelCode, services.GetRequiredService<Broker>(),
+        builder.Services.AddHostedService<Consumer>(services => new(channelCode, services.GetRequiredService<Kafka>(),
             configure(settings, new(services.GetRequiredKeyedService<HttpClient>("ota"))),
             new(new(services.GetRequiredKeyedService<HttpClient>("pms"))),
             services.GetRequiredService<ConsumerStore>(), services.GetRequiredService<ILogger<Consumer>>()));
@@ -45,9 +41,9 @@ internal sealed class Consumer(string channelCode, Broker broker, Destination de
             {
                 await ConsumeAsync(token);
             }
-            catch (Exception error) when (error is RabbitMQClientException or TimeoutException)
+            catch (Exception error) when (error is KafkaException or TimeoutException)
             {
-                logger.LogWarning(error, "RabbitMQ no disponible para {Destination}. Se restablecerá el consumo.", channelCode);
+                logger.LogWarning(error, "Se reanudará el consumo de Kafka para {Destination} desde el offset confirmado.", channelCode);
             }
             await Task.Delay(TimeSpan.FromSeconds(2), token);
         }
@@ -55,67 +51,41 @@ internal sealed class Consumer(string channelCode, Broker broker, Destination de
 
     private async Task ConsumeAsync(CancellationToken token)
     {
-        await using var connection = await broker.ConnectAsync(token);
-        await using var channel = await connection.CreateChannelAsync(cancellationToken: token);
-        using var session = CancellationTokenSource.CreateLinkedTokenSource(token);
-        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        channel.ChannelShutdownAsync += (_, _) =>
-        {
-            finished.TrySetResult();
-            return Task.CompletedTask;
-        };
-        await broker.DeclareAsync(channel, channelCode, session.Token);
-        await channel.BasicQosAsync(prefetchSize: 0, prefetchCount: 1, global: false, cancellationToken: session.Token);
-        var consumer = new AsyncEventingBasicConsumer(channel);
-        consumer.UnregisteredAsync += (_, _) =>
-        {
-            finished.TrySetResult();
-            return Task.CompletedTask;
-        };
-        consumer.ReceivedAsync += async (_, delivery) =>
-        {
-            try
-            {
-                await gate.WaitAsync(session.Token);
-                try
-                {
-                    await ReceiveAsync(channel, delivery, session.Token);
-                }
-                finally
-                {
-                    gate.Release();
-                }
-            }
-            catch (OperationCanceledException) when (session.IsCancellationRequested)
-            {
-                // RabbitMQ volverá a entregar el mensaje sin ACK.
-            }
-            catch (Exception error)
-            {
-                finished.TrySetException(error);
-            }
-        };
+        await kafka.EnsureTopicsAsync(token);
+        using var consumer = kafka.Consumer(channelCode);
+        using var deadLetters = kafka.Producer();
+        consumer.Subscribe(kafka.Topic);
         try
         {
-            await channel.BasicConsumeAsync(broker.Queue(channelCode), autoAck: false, consumer: consumer,
-                cancellationToken: session.Token);
-            await finished.Task.WaitAsync(session.Token);
+            while (!token.IsCancellationRequested)
+            {
+                var record = consumer.Consume(token);
+                if (await ReceiveAsync(deadLetters, record, token))
+                    consumer.Commit(record);
+                else
+                {
+                    await Task.Delay(kafka.RetryDelay, token);
+                    consumer.Seek(record.TopicPartitionOffset);
+                }
+            }
         }
         finally
         {
-            await session.CancelAsync();
+            consumer.Close();
         }
     }
 
-    private async Task ReceiveAsync(IChannel channel, BasicDeliverEventArgs delivery, CancellationToken token)
+    private async Task<bool> ReceiveAsync(IProducer<string, byte[]> deadLetters,
+        ConsumeResult<string, byte[]> record, CancellationToken token)
     {
-        var item = Decode(delivery);
+        var location = new { record.Topic, partition = record.Partition.Value, offset = record.Offset.Value };
+        var item = Decode(record.Message);
         if (item is null)
         {
-            store.Journal.Write(Guid.Empty, "", channelCode, null,
-                new("delivery", "invalid_message", Detail: delivery.BasicProperties.MessageId));
-            await channel.BasicRejectAsync(delivery.DeliveryTag, requeue: false, cancellationToken: token);
-            return;
+            store.Journal.Write(Guid.Empty, record.Message.Key ?? "", channelCode, null,
+                new("delivery", "invalid_event", Detail: location));
+            await PublishDeadLetterAsync("invalid_event");
+            return true;
         }
 
         var key = item.Source.Publication.Key;
@@ -126,64 +96,73 @@ internal sealed class Consumer(string channelCode, Broker broker, Destination de
             (item.Sequence == current.Sequence && item.Cycle != current.Cycle)))
         {
             Record(new("delivery", "superseded", Detail: current.Cycle));
-            await AckAsync();
-            return;
+            return true;
         }
         if (current is not null && current.Sequence == item.Sequence && current.Status != Disposition.Pending)
         {
-            Record(new("delivery", "duplicate", Detail: current.Status.ToString()));
+            Record(new("delivery", "duplicate", Detail: new { current.Status, location }));
             if (current.Status == Disposition.DeadLetter)
-                await channel.BasicRejectAsync(delivery.DeliveryTag, requeue: false, cancellationToken: token);
-            else
-                await AckAsync();
-            return;
+            {
+                await PublishDeadLetterAsync("attempts_exhausted");
+                store.Save(current with { Status = Disposition.DeadLetterPublished });
+            }
+            return true;
         }
 
         var receipt = current is not null && current.Sequence == item.Sequence ? current :
             new Receipt(key, item.Sequence, item.Cycle, current?.Progress ?? new(key, []));
         attempt = receipt.Attempts;
-        if (attempt < broker.DeliveryLimit + 1)
+        if (attempt < kafka.MaxAttempts)
         {
             attempt++;
             Save(receipt with { Attempts = attempt });
-            Record(new("delivery", "attempted", Detail: new { delivery.Redelivered, item.MessageId }));
+            Record(new("delivery", "attempted", Detail: new { location, item.MessageId }));
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+            deadline.CancelAfter(kafka.AttemptTimeout);
             try
             {
-                var outcome = await ApplyAsync();
+                var outcome = await ApplyAsync(deadline.Token);
                 Record(new("destination-result", outcome));
                 if (outcome is "verified" or "inactive" or "channel_disabled")
                 {
-                    await FinishAsync();
-                    return;
+                    Save(receipt with { Status = Disposition.Acknowledged });
+                    return true;
                 }
             }
             catch (SupersededException error)
             {
                 Record(new("destination-result", "superseded", Detail: error.OperationId));
-                await FinishAsync();
-                return;
+                Save(receipt with { Status = Disposition.Acknowledged });
+                return true;
             }
             catch (PmsUnavailableException error)
             {
                 Record(new("destination-result", "pms_unavailable", Detail: error.Message));
             }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested && deadline.IsCancellationRequested)
+            {
+                Record(new("destination-result", "unknown", Detail: "attempt_timeout"));
+            }
         }
 
-        var retry = attempt < broker.DeliveryLimit + 1;
-        Record(new("delivery", retry ? "retry_pending" : "dead_letter"));
-        if (retry)
-            await Task.Delay(broker.RetryDelay, token);
-        else
-            Save(receipt with { Status = Disposition.DeadLetter });
-        await channel.BasicRejectAsync(delivery.DeliveryTag, requeue: retry, cancellationToken: token);
-
-        async Task FinishAsync()
+        if (attempt < kafka.MaxAttempts)
         {
-            Save(receipt with { Status = Disposition.Acknowledged });
-            await AckAsync();
+            Record(new("delivery", "retry_pending", Detail: location));
+            return false;
         }
 
-        async Task AckAsync() => await channel.BasicAckAsync(delivery.DeliveryTag, multiple: false, cancellationToken: token);
+        Save(receipt with { Status = Disposition.DeadLetter });
+        await PublishDeadLetterAsync("attempts_exhausted");
+        Save(receipt with { Status = Disposition.DeadLetterPublished });
+        Record(new("delivery", "dead_letter", Detail: location));
+        return true;
+
+        async Task PublishDeadLetterAsync(string reason)
+        {
+            await Kafka.ProduceAsync(deadLetters, kafka.DeadLetterTopic(channelCode),
+                record.Message.Key ?? record.TopicPartitionOffset.ToString(),
+                new { source = location, reason, channelCode, payload = record.Message.Value }, token);
+        }
 
         void Save(Receipt updated)
         {
@@ -194,17 +173,17 @@ internal sealed class Consumer(string channelCode, Broker broker, Destination de
         void Record(Evidence evidence) =>
             store.Journal.Write(item.Cycle, key.PropertyId, channelCode, operationId, evidence, item.Sequence, attempt);
 
-        async Task<string> ApplyAsync()
+        async Task<string> ApplyAsync(CancellationToken attemptToken)
         {
             var publication = item.Source.Publication;
             if (!publication.ChannelEnabled)
                 return "channel_disabled";
 
-            var command = await operations.LatestAsync(key, token);
+            var command = await operations.LatestAsync(key, attemptToken);
             if (item.FirstPublish && command is null)
             {
-                await operations.RequestFirstAsync(key, Record, token);
-                command = await operations.LatestAsync(key, token);
+                await operations.RequestFirstAsync(key, Record, attemptToken);
+                command = await operations.LatestAsync(key, attemptToken);
                 if (command is null)
                     return "pending";
             }
@@ -267,7 +246,7 @@ internal sealed class Consumer(string channelCode, Broker broker, Destination de
 
             async Task<Operation?> CheckLatestAsync()
             {
-                var latest = await operations.LatestAsync(key, token);
+                var latest = await operations.LatestAsync(key, attemptToken);
                 if (latest?.OperationId != operationId)
                     throw new SupersededException(latest?.OperationId);
                 if (latest is { Status: not ("Requested" or "Succeeded") })
@@ -292,7 +271,7 @@ internal sealed class Consumer(string channelCode, Broker broker, Destination de
                     }
                 };
                 return await destination.ReconcileAsync(phase, snapshot, receipt.Progress, SaveProgress, Record,
-                    CheckCurrentAsync, intent, canCreate, token);
+                    CheckCurrentAsync, intent, canCreate, attemptToken);
             }
 
             async Task<bool> CompleteAsync(Operation operation, RemotePublicationState state)
@@ -300,33 +279,39 @@ internal sealed class Consumer(string channelCode, Broker broker, Destination de
                 var latest = await CheckLatestAsync();
                 if (latest?.Status == "Succeeded")
                     return true;
-                return await operations.CompleteAsync(key, operation.OperationId, state, receipt.Progress.Root, Record, token);
+                return await operations.CompleteAsync(key, operation.OperationId, state, receipt.Progress.Root, Record, attemptToken);
             }
         }
 
         void SaveProgress(Progress progress) => Save(receipt with { Progress = progress });
     }
 
-    private WorkItem? Decode(BasicDeliverEventArgs delivery)
+    private WorkItem? Decode(Message<string, byte[]> message)
     {
         try
         {
-            var item = JsonSerializer.Deserialize<WorkItem>(delivery.Body.Span, Journal.Json);
+            if (message.Value is null || string.IsNullOrWhiteSpace(message.Key))
+                return null;
+            var data = JsonSerializer.Deserialize<SynchronizationEvent>(message.Value, Journal.Json);
+            if (data is not { Version: 1, Destinations.Length: 2 } || data.PropertyId != message.Key)
+                return null;
+            var item = data.Destinations.SingleOrDefault(destination => destination?.Source?.Publication?.ChannelCode == channelCode);
             if (item is not { Version: 1, Sequence: > 0 } || item.Cycle == Guid.Empty ||
-                item.Source?.Publication is not { Key.ChannelId: > 0 } publication || publication.ChannelCode != channelCode ||
-                string.IsNullOrWhiteSpace(publication.Key.PropertyId) || item.Source.Content?.PropertyId != publication.Key.PropertyId ||
+                item.Source?.Publication is not { Key.ChannelId: > 0 } publication ||
+                publication.Key.PropertyId != data.PropertyId || item.Source.Content?.PropertyId != data.PropertyId ||
                 item.Source.Window is null || item.Source.Rates is null || item.Source.ReservableResources is null ||
-                item.Source.Observations is null || item.OperationId == Guid.Empty || (item.FirstPublish && item.OperationId is not null) ||
-                delivery.BasicProperties.MessageId != item.MessageId)
+                item.Source.Observations is null || item.OperationId == Guid.Empty ||
+                (item.FirstPublish && item.OperationId is not null))
                 return null;
             return item;
         }
-        catch (Exception error) when (error is JsonException or ArgumentException or NotSupportedException)
+        catch (Exception error) when (error is JsonException or ArgumentException or NotSupportedException or InvalidOperationException)
         {
             return null;
         }
     }
 }
+
 
 internal sealed class ConsumerStore : IDisposable
 {

@@ -19,42 +19,19 @@ internal sealed record PropertyResult(Guid RequestId, string PropertyId, Destina
 internal sealed class Coordinator(Settings settings, DateWindow window, PmsReader pms, Journal journal,
     JsonHttp pmsHttp, JsonHttp otaA, JsonHttp otaB)
 {
-    private readonly SemaphoreSlim gate = new(1);
-
-    public async Task<PropertyResult[]> SyncAsync(Activation? activation, CancellationToken token)
+    public async Task<bool> SyncAsync(Guid requestId, CancellationToken token)
     {
-        await gate.WaitAsync(token);
-        try
+        var verified = true;
+        foreach (var (property, cycle) in journal.Pending().Where(item => item.Value == requestId))
         {
-            KeyValuePair<string, Guid>[] work;
-            if (activation is not null)
-            {
-                var selected = activation.PropertyIds.ToHashSet(StringComparer.Ordinal);
-                foreach (var (oldProperty, oldRequest) in journal.Pending())
-                    if (oldRequest != activation.RequestId && selected.Contains(oldProperty))
-                        journal.Write(oldRequest, oldProperty, null, null,
-                            new("activation", "superseded", Detail: activation.RequestId));
-                journal.Start(activation);
-                work = activation.PropertyIds.Select(property => KeyValuePair.Create(property, activation.RequestId)).ToArray();
-            }
+            token.ThrowIfCancellationRequested();
+            var result = await SyncPropertyAsync(cycle, property, token);
+            if (result.Verified)
+                journal.Complete(cycle, property);
             else
-                work = journal.Pending();
-
-            var results = new List<PropertyResult>(work.Length);
-            foreach (var (property, cycle) in work)
-            {
-                token.ThrowIfCancellationRequested();
-                var result = await SyncPropertyAsync(cycle, property, token);
-                if (result.Verified)
-                    journal.Complete(cycle, property);
-                results.Add(result);
-            }
-            return [.. results];
+                verified = false;
         }
-        finally
-        {
-            gate.Release();
-        }
+        return verified;
     }
 
     private async Task<PropertyResult> SyncPropertyAsync(Guid cycle, string property, CancellationToken token)
@@ -136,11 +113,12 @@ internal sealed class Coordinator(Settings settings, DateWindow window, PmsReade
 
             if (removing)
             {
+                var removal = command!;
+                if (progress.RetiredBy != removal.OperationId)
+                    Save(progress with { RetiredBy = removal.OperationId });
                 if (!await CallAsync(Phase.Lifecycle, PublicationIntent.Remove, useSourceId: false))
                     return Finish("pending");
-                if (progress.RetiredBy != command!.OperationId)
-                    Save(progress with { RetiredBy = command.OperationId });
-                return Finish(await CompleteAsync(command, RemotePublicationState.Removed)
+                return Finish(await CompleteAsync(removal, RemotePublicationState.Removed)
                     ? "verified" : "pending");
             }
 

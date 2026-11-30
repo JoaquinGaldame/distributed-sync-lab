@@ -37,9 +37,9 @@ Se compararán tres implementaciones con coordinación y estado de sincronizaci�
 
 | Estrategia | Organización experimental |
 | --- | --- |
-| Procesamiento batch centralizado | Un proceso programado consulta la base SQL fuente compartida con el PMS y sincroniza los alojamientos por lotes directamente con los destinos externos. |
-| [Orquestación síncrona mediante HTTP](./apps/main-worker/worker-orchestration/README.md) | Un orquestador recibe pedidos posteriores al commit, lee el PMS y coordina mediante HTTP síncrono dos servicios independientes. Cada servicio prepara, aplica y verifica las operaciones contra su OTA. |
-| [Arquitectura orientada a eventos](./apps/main-worker/event-driven/README.md) | Un Main Worker acepta activaciones posteriores al commit y publica una instantánea por destino en RabbitMQ. Dos consumidores independientes ejecutan y verifican las operaciones contra sus respectivas OTA. |
+| [E1 · Batch centralizado](./apps/main-worker/batch/README.md) | Un proceso programado consulta PostgreSQL y sincroniza los alojamientos por lotes directamente con las OTA. |
+| [E2 · Worker Orchestration](./apps/main-worker/worker-orchestration/README.md) | RabbitMQ recibe pedidos posteriores al commit. El Main Worker los consume, lee el PMS y coordina por HTTP síncrono dos servicios especializados. |
+| [E3 · Event Driven](./apps/main-worker/event-driven/README.md) | El Main Worker lee el PMS y publica en Apache Kafka un evento por alojamiento. Cada servicio OTA consume y confirma su progreso en un grupo propio. |
 
 `apps/main-worker/` agrupará las tres arquitecturas y el proyecto dependencia `integrations-core`. Esta organización no implica un ejecutable único ni un proceso común: cada arquitectura mantiene sus propios límites de ejecución.
 
@@ -59,9 +59,9 @@ El Academic PMS y los componentes del Worker que preparan datos consultarán **l
 
 Compartir la base fuente no significa compartir una conexión en memoria, credenciales idénticas ni el estado de sincronización. Cada proceso tendrá su propia conexión y configuración. El acceso del Worker a las tablas de negocio será de lectura; sus intentos, resultados, posiciones de consumo y otros estados de ejecución se conservarán en persistencia propia de cada arquitectura, sin modificar el estado fuente para registrar resultados externos.
 
-El instrumento experimental aplica las mutaciones sobre una copia restaurable. Batch descubre el estado confirmado mediante barrido periódico, y las variantes HTTP y eventos se activan después del commit. La frontera de fallos y la semántica de lectura se fijan en el [alcance experimental](./docs/design/alcance-experimental.md).
+El instrumento experimental aplica las mutaciones sobre una copia restaurable. E1 descubre el estado confirmado mediante barrido periódico. E2 y E3 reciben activaciones después del commit. La frontera de fallos y la semántica de lectura se fijan en el [alcance experimental](./docs/design/alcance-experimental.md).
 
-En el antecedente laboral se utiliza SQS. En el laboratorio, E3 usa RabbitMQ como mediador asíncrono.
+En E2, RabbitMQ sustituye experimentalmente a Amazon SQS como entrada asíncrona del Worker. E3 usa Apache Kafka en modo KRaft como registro de eventos.
 
 ## Dataset experimental
 
@@ -132,16 +132,16 @@ Los recursos disponibles y el esfuerzo de implementación, operación y mantenim
 
 La [consola local del laboratorio](./docs/apps/lab-console/README.md) permite inspeccionar el PMS y los simuladores OTA desde el navegador. Puede compilarse y probarse de forma aislada o arrancarse con el perfil `console` de Docker Compose.
 
-* .NET 10 para el PMS académico;
+* .NET 10 para el PMS académico y las estrategias;
 * JSON Schema para especificaciones de comunicación independientes del lenguaje;
 * PostgreSQL para persistencia;
-* RabbitMQ para mensajería;
+* RabbitMQ para los pedidos de E2 y Apache Kafka para los eventos de E3;
 * Docker y Docker Compose;
 * Kubernetes / Minikube;
 * Toxiproxy para condiciones de comunicación controladas;
 * Prometheus y Grafana para observabilidad.
 
-Cada proyecto mantiene sus propias dependencias, configuración y comandos de compilación y ejecución. La tecnología de las aplicaciones distintas del PMS se decidirá al implementarlas y quedará registrada como parte del diseño experimental.
+Cada proyecto mantiene sus propias dependencias, configuración y comandos de compilación y ejecución.
 
 Minikube permitirá ejecutar componentes separados. Las condiciones de red se configurarán explícitamente; desplegar en Kubernetes no reproduce por sí solo una red de producción.
 
@@ -199,7 +199,7 @@ distributed-sync-lab/
 └── docs/
 ```
 
-Cada carpeta de estrategia podrá contener uno o varios proyectos. El número y las responsabilidades de los procesos se definirán en el diseño de esa arquitectura.
+E1 ejecuta un único proceso. E2 y E3 ejecutan un Main Worker y dos servicios especializados, con responsabilidades y brokers propios.
 
 ## Estado y próximos pasos
 
@@ -209,6 +209,8 @@ Cada carpeta de estrategia podrá contener uno o varios proyectos. El número y 
 * Simuladores OTA A y OTA B, bases independientes y consola del laboratorio.
 * Lecturas, proyecciones y verificadores de ambas OTA en `integrations-core`.
 * [E1 Batch centralizado](./apps/main-worker/batch/README.md) con alta masiva, reconciliación de contenido y calendario, ciclo de publicación y recuperación mediante JSONL.
+* [E2 Worker Orchestration](./apps/main-worker/worker-orchestration/README.md) con recepción de pedidos en RabbitMQ y coordinación por HTTP síncrono.
+* [E3 Event Driven](./apps/main-worker/event-driven/README.md) con eventos en Kafka y consumo independiente por OTA.
 
 La [especificación canónica](./docs/design/alcance-experimental.md) fija las operaciones, los criterios de evaluación y el procedimiento manual desde OTA vacías.
 

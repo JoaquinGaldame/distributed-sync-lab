@@ -3,6 +3,7 @@ using IntegrationsCore.Contracts;
 using IntegrationsCore.Source;
 using Npgsql;
 using Orchestration;
+using RabbitMQ.Client.Exceptions;
 
 var builder = WebApplication.CreateBuilder(args);
 var section = builder.Configuration.GetRequiredSection("Orchestration");
@@ -22,6 +23,9 @@ if (string.IsNullOrWhiteSpace(connection))
 builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(connection));
 builder.Services.AddSingleton<PmsReader>();
 builder.Services.AddSingleton(_ => new Journal(settings.JournalPath));
+builder.Services.AddSingleton(settings);
+builder.Services.AddSingleton<RequestQueue>();
+builder.Services.AddHostedService<RequestConsumer>();
 builder.Services.AddKeyedSingleton<HttpClient>("pms", (_, _) => JsonHttp.CreateClient(settings.PmsBaseUrl, settings.PmsTimeoutSeconds));
 builder.Services.AddKeyedSingleton<HttpClient>("ota-a", (_, _) => JsonHttp.CreateClient(settings.OtaAServiceUrl, settings.ServiceTimeoutSeconds));
 builder.Services.AddKeyedSingleton<HttpClient>("ota-b", (_, _) => JsonHttp.CreateClient(settings.OtaBServiceUrl, settings.ServiceTimeoutSeconds));
@@ -32,21 +36,38 @@ builder.Services.AddSingleton(services => new Coordinator(settings, window, serv
 var app = builder.Build();
 _ = app.Services.GetRequiredService<Coordinator>();
 app.MapGet("/health", () => Results.Ok());
-app.MapPost("/synchronizations", async (SyncRequest request, Coordinator coordinator, CancellationToken token) =>
+app.MapPost("/synchronizations", async (SyncRequest request, RequestQueue queue, CancellationToken token) =>
 {
     var properties = request.PropertyIds ?? settings.Sample;
-    if (properties.Length == 0 || properties.Distinct(StringComparer.Ordinal).Count() != properties.Length ||
-        properties.Any(property => !settings.Sample.Contains(property, StringComparer.Ordinal)) || request.RequestId == Guid.Empty)
+    if (!settings.ValidSample(properties) || request.RequestId == Guid.Empty)
         return Results.BadRequest(new { error = "Indicá IDs únicos de la muestra y un requestId válido, o usá la muestra completa." });
-    var result = await coordinator.SyncAsync(new(request.RequestId ?? Guid.NewGuid(), properties), token);
-    return Respond(result);
+    return await EnqueueAsync(new(request.RequestId ?? Guid.NewGuid(), properties), queue, token);
 });
-app.MapPost("/synchronizations/recover", async (Coordinator coordinator, CancellationToken token) =>
-    Respond(await coordinator.SyncAsync(null, token)));
-app.Run();
+app.MapPost("/synchronizations/recover", async (SyncRequest? request, Journal journal, RequestQueue queue, CancellationToken token) =>
+{
+    var pending = journal.Pending().Select(item => item.Key).Where(property =>
+        settings.Sample.Contains(property, StringComparer.Ordinal)).ToArray();
+    var properties = request?.PropertyIds ?? pending;
+    if (request?.RequestId == Guid.Empty || (request?.PropertyIds is not null && !settings.ValidSample(properties)))
+        return Results.BadRequest(new { error = "Indicá IDs únicos de la muestra y un requestId nuevo, o recuperá todo lo pendiente." });
+    return properties.Length == 0 ? Results.NoContent() :
+        await EnqueueAsync(new(request?.RequestId ?? Guid.NewGuid(), properties), queue, token);
+});
+await app.RunAsync();
 
-static IResult Respond(PropertyResult[] results) =>
-    Results.Json(results, statusCode: results.All(result => result.Verified) ? StatusCodes.Status200OK : StatusCodes.Status202Accepted);
+static async Task<IResult> EnqueueAsync(Activation activation, RequestQueue queue, CancellationToken token)
+{
+    try
+    {
+        await queue.PublishAsync(activation, token);
+        return Results.Accepted(value: new { activation.RequestId, activation.PropertyIds });
+    }
+    catch (Exception error) when (error is RabbitMQClientException or TimeoutException)
+    {
+        return Results.Json(new { activation.RequestId, status = "unconfirmed" },
+            statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+}
 
 internal sealed record SyncRequest(Guid? RequestId = null, string[]? PropertyIds = null);
 
@@ -63,4 +84,8 @@ internal sealed class Settings
     public string OtaBServiceUrl { get; set; } = "";
     public int PmsTimeoutSeconds { get; set; } = 10;
     public int ServiceTimeoutSeconds { get; set; } = 180;
+
+    public bool ValidSample(string[] properties) => properties.Length > 0 &&
+        properties.Distinct(StringComparer.Ordinal).Count() == properties.Length &&
+        properties.All(property => Sample.Contains(property, StringComparer.Ordinal));
 }

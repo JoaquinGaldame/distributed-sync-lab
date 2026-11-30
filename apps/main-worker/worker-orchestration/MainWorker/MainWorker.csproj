@@ -6,6 +6,7 @@
     <AssemblyName>Orchestration.MainWorker</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="RabbitMQ.Client" Version="7.1.2" />
     <ProjectReference Include="../../integrations-core/IntegrationsCore.csproj" />
     <Compile Include="../Shared/Protocol.cs" Link="Protocol.cs" />
   </ItemGroup>

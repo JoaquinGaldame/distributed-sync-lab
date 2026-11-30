@@ -247,7 +247,7 @@ docker compose up -d --wait
 dotnet ef database update --project apps\academic-pms\AcademicPms.csproj --startup-project apps\academic-pms\AcademicPms.csproj
 ```
 
-> **Advertencia:** `docker compose down --volumes` elimina permanentemente todas las bases guardadas en `distributed-sync-lab_postgres-data`, incluidos los datos de `rental_management`, los destinos OTA y el historial de migraciones. No elimina el código ni los datasets almacenados en el repositorio.
+> **Advertencia:** `docker compose down --volumes` elimina los volúmenes del proyecto activo. Esto puede incluir PostgreSQL, los JSONL de las estrategias, las colas de RabbitMQ de E2 y los eventos y offsets de Kafka de E3.
 
 ## 10. Orden resumido para una instalación nueva
 
@@ -267,3 +267,5 @@ dotnet run --project apps\academic-pms\AcademicPms.csproj --urls http://localhos
 ```
 
 Después de completar estos pasos, PostgreSQL queda activo y el esquema de Academic PMS está aplicado en `rental_management`. Para validar el alta inicial y el ciclo completo en bases aisladas, seguí la [validación manual del alcance experimental](../design/alcance-experimental.md#validación-manual).
+
+Los perfiles de Compose de las estrategias se inician por separado. [E1](../../apps/main-worker/batch/README.md) usa `batch`. [E2](../../apps/main-worker/worker-orchestration/README.md) usa `worker-orchestration` con RabbitMQ. [E3](../../apps/main-worker/event-driven/README.md) usa `event-driven` con Apache Kafka en modo KRaft. Cada guía detalla los archivos de escenario, las conexiones y la activación.

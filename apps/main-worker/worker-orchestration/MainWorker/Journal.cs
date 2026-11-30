@@ -15,7 +15,10 @@ internal sealed class Journal : IDisposable
 
     private readonly FileStream file;
     private readonly StreamWriter writer;
+    private readonly object gate = new();
     private readonly Dictionary<string, Guid> pending = new(StringComparer.Ordinal);
+    private readonly Dictionary<Guid, Activation> activations = [];
+    private readonly Dictionary<Guid, int> attempts = [];
     private readonly Dictionary<PublicationKey, Progress> publications = [];
 
     public Journal(string path)
@@ -46,6 +49,8 @@ internal sealed class Journal : IDisposable
                             Apply(start.Deserialize<Activation>(Json)!);
                         if (entry.TryGetProperty("completed", out var finish))
                             pending.Remove(finish.GetString()!);
+                        if (entry.TryGetProperty("deliveryAttempt", out var attempt))
+                            attempts[entry.GetProperty("cycle").GetGuid()] = attempt.GetInt32();
                         if (entry.TryGetProperty("checkpoint", out var checkpoint))
                         {
                             var progress = checkpoint.Deserialize<Progress>(Json)!;
@@ -72,18 +77,46 @@ internal sealed class Journal : IDisposable
         }
     }
 
-    public KeyValuePair<string, Guid>[] Pending() => pending.ToArray();
-
-    public void Start(Activation activation)
+    public KeyValuePair<string, Guid>[] Pending()
     {
-        Append(new { atUtc = DateTimeOffset.UtcNow, cycle = activation.RequestId, activation }, durable: true);
-        Apply(activation);
+        lock (gate)
+            return pending.ToArray();
+    }
+
+    public bool Register(Activation activation)
+    {
+        lock (gate)
+        {
+            if (activations.TryGetValue(activation.RequestId, out var existing))
+                return activation.PropertyIds.ToHashSet(StringComparer.Ordinal).SetEquals(existing.PropertyIds);
+            var replaced = activation.PropertyIds.Where(pending.ContainsKey)
+                .Select(property => (Property: property, Request: pending[property])).ToArray();
+            Append(new { atUtc = DateTimeOffset.UtcNow, cycle = activation.RequestId, activation }, durable: true);
+            Apply(activation);
+            foreach (var (property, previous) in replaced)
+                Write(previous, property, null, null, new("activation", "superseded", Detail: activation.RequestId));
+            return true;
+        }
     }
 
     public void Complete(Guid cycle, string propertyId)
     {
-        Append(new { atUtc = DateTimeOffset.UtcNow, cycle, completed = propertyId }, durable: true);
-        pending.Remove(propertyId);
+        lock (gate)
+        {
+            Append(new { atUtc = DateTimeOffset.UtcNow, cycle, completed = propertyId }, durable: true);
+            pending.Remove(propertyId);
+        }
+    }
+
+    public int? BeginAttempt(Guid cycle, int maxAttempts)
+    {
+        var attempt = attempts.GetValueOrDefault(cycle);
+        if (attempt >= maxAttempts)
+            return null;
+        attempt++;
+        Append(new { atUtc = DateTimeOffset.UtcNow, cycle, deliveryAttempt = attempt }, durable: true);
+        attempts[cycle] = attempt;
+        return attempt;
     }
 
     public Progress Read(PublicationKey key) => publications.GetValueOrDefault(key) ?? new(key, []);
@@ -103,6 +136,7 @@ internal sealed class Journal : IDisposable
 
     private void Apply(Activation activation)
     {
+        activations[activation.RequestId] = activation;
         foreach (var property in activation.PropertyIds)
             pending[property] = activation.RequestId;
     }

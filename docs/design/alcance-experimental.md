@@ -26,8 +26,8 @@ La preparación fija la muestra, la ventana y los perfiles con valores de los ca
 | Estrategia | Activación aprobada |
 | --- | --- |
 | E1, batch centralizado | Descubre el estado confirmado del PMS mediante barrido periódico de la muestra. |
-| [E2, orquestación HTTP](../../apps/main-worker/worker-orchestration/README.md) | Recibe una solicitud HTTP posterior al commit del cambio fuente. Un orquestador lee el PMS y coordina dos servicios HTTP especializados, uno por simulador. |
-| [E3, eventos](../../apps/main-worker/event-driven/README.md) | Acepta la activación posterior al commit y lee una instantánea común. RabbitMQ distribuye el trabajo a dos consumidores independientes, con confirmaciones, reintentos acotados y colas de descarte. |
+| [E2, Worker Orchestration](../../apps/main-worker/worker-orchestration/README.md) | Recibe pedidos posteriores al commit en RabbitMQ. El Main Worker consume, lee el PMS y coordina los dos servicios especializados por HTTP síncrono. |
+| [E3, Event Driven](../../apps/main-worker/event-driven/README.md) | Tras la activación posterior al commit, el Main Worker lee una instantánea común y publica un evento por alojamiento en Kafka. Cada OTA procesa y confirma offsets en su propio grupo. |
 
 La pérdida del disparo inicial entre el commit y la entrega a la estrategia queda fuera de la primera campaña. Los resultados cubren fallos posteriores a la activación, incluida la comunicación con las OTA. El protocolo deja fuera Transactional Outbox y CDC. Las variantes reactivas pueden correlacionar el trabajo con el alojamiento, la mutación confirmada o el `operationId` del PMS. Cada estrategia define sus contratos internos.
 

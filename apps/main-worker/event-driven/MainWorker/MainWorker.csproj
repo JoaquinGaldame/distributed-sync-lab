@@ -6,8 +6,8 @@
     <AssemblyName>Events.MainWorker</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="RabbitMQ.Client" Version="7.1.2" />
+    <PackageReference Include="Confluent.Kafka" Version="2.8.0" />
     <ProjectReference Include="../../integrations-core/IntegrationsCore.csproj" />
-    <Compile Include="../Shared/Broker.cs;../Shared/State.cs" Link="%(Filename)%(Extension)" />
+    <Compile Include="../Shared/Kafka.cs;../Shared/State.cs" Link="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

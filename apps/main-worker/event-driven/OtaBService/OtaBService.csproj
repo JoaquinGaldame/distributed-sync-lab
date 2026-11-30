@@ -6,7 +6,7 @@
     <AssemblyName>Events.OtaBService</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="RabbitMQ.Client" Version="7.1.2" />
+    <PackageReference Include="Confluent.Kafka" Version="2.8.0" />
     <ProjectReference Include="../../integrations-core/IntegrationsCore.csproj" />
     <Compile Include="../Shared/*.cs" Link="%(Filename)%(Extension)" />
   </ItemGroup>

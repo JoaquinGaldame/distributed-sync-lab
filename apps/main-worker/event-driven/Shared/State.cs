@@ -8,6 +8,8 @@ namespace Events;
 
 internal enum Phase { Identity, Content, Lifecycle, Calendar }
 
+internal sealed record SynchronizationEvent(int Version, string PropertyId, WorkItem[] Destinations);
+
 internal sealed record WorkItem(int Version, Guid Cycle, long Sequence, PmsSnapshot Source, Guid? OperationId,
     bool FirstPublish)
 {

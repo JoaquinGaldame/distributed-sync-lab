@@ -20,7 +20,7 @@ if (string.IsNullOrWhiteSpace(connection))
 
 builder.Services.AddSingleton(settings);
 builder.Services.AddSingleton(window);
-builder.Services.AddSingleton<Broker>();
+builder.Services.AddSingleton<Kafka>();
 builder.Services.AddSingleton(_ => new DispatchStore(settings.JournalPath));
 builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(connection));
 builder.Services.AddSingleton<PmsReader>();

@@ -1,8 +1,11 @@
-x-event-driven-broker: &event-driven-broker
-  RabbitMq__Uri: "${E3_RABBITMQ_URI:-amqp://events:events@event-driven-rabbitmq:5672/}"
-  RabbitMq__QueuePrefix: "${E3_QUEUE_PREFIX:-sync.e3}"
-  RabbitMq__DeliveryLimit: "${E3_DELIVERY_LIMIT:-4}"
-  RabbitMq__RetryDelaySeconds: "${E3_RETRY_DELAY_SECONDS:-2}"
+x-event-driven-kafka: &event-driven-kafka
+  Kafka__BootstrapServers: "${E3_KAFKA_BOOTSTRAP_SERVERS:-event-driven-kafka:9092}"
+  Kafka__Topic: "${E3_KAFKA_TOPIC:-sync.e3.properties}"
+  Kafka__GroupPrefix: "${E3_KAFKA_GROUP_PREFIX:-sync.e3}"
+  Kafka__Partitions: "${E3_KAFKA_PARTITIONS:-3}"
+  Kafka__MaxAttempts: "${E3_MAX_ATTEMPTS:-5}"
+  Kafka__RetryDelaySeconds: "${E3_RETRY_DELAY_SECONDS:-2}"
+  Kafka__AttemptTimeoutSeconds: "${E3_ATTEMPT_TIMEOUT_SECONDS:-180}"
 
 services:
 
@@ -105,6 +108,24 @@ services:
       postgres:
         condition: service_healthy
 
+  worker-orchestration-rabbitmq:
+    profiles: [worker-orchestration]
+    image: rabbitmq:4.1-alpine
+    hostname: worker-orchestration-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: orchestration
+      RABBITMQ_DEFAULT_PASS: orchestration
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "-rabbit consumer_timeout ${E2_RABBITMQ_CONSUMER_TIMEOUT_MS:-3600000}"
+    ports:
+      - "127.0.0.1:${E2_RABBITMQ_PORT:-5672}:5672"
+    volumes:
+      - orchestration-rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
   worker-orchestration:
     profiles: [worker-orchestration]
     build:
@@ -117,6 +138,10 @@ services:
       Orchestration__OtaAServiceUrl: "http://worker-orchestration-ota-a:8080"
       Orchestration__OtaBServiceUrl: "http://worker-orchestration-ota-b:8080"
       Orchestration__JournalPath: "/app/state/${E2_JOURNAL_FILE:-orchestration.jsonl}"
+      RabbitMq__Uri: "${E2_RABBITMQ_URI:-amqp://orchestration:orchestration@worker-orchestration-rabbitmq:5672/%2F}"
+      RabbitMq__Queue: "${E2_RABBITMQ_QUEUE:-sync.e2.requests}"
+      RabbitMq__MaxAttempts: "${E2_MAX_ATTEMPTS:-5}"
+      RabbitMq__RetryDelaySeconds: "${E2_RETRY_DELAY_SECONDS:-2}"
     ports:
       - "127.0.0.1:${E2_PORT:-5180}:8080"
     volumes:
@@ -129,6 +154,8 @@ services:
       - orchestration-state:/app/state
     depends_on:
       postgres:
+        condition: service_healthy
+      worker-orchestration-rabbitmq:
         condition: service_healthy
       worker-orchestration-ota-a:
         condition: service_started
@@ -167,17 +194,28 @@ services:
         bind:
           create_host_path: false
 
-  event-driven-rabbitmq:
+  event-driven-kafka:
     profiles: [event-driven]
-    image: rabbitmq:4.1-alpine
-    hostname: event-driven-rabbitmq
+    image: apache/kafka:3.9.1
+    hostname: event-driven-kafka
     environment:
-      RABBITMQ_DEFAULT_USER: events
-      RABBITMQ_DEFAULT_PASS: events
+      CLUSTER_ID: 4L6g3nShT-eMCtK--X86sw
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@event-driven-kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://event-driven-kafka:9092
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
     volumes:
-      - event-driven-rabbitmq-data:/var/lib/rabbitmq
+      - event-driven-kafka-data:/var/lib/kafka/data
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "localhost:9092", "--list"]
       interval: 5s
       timeout: 5s
       retries: 12
@@ -188,7 +226,7 @@ services:
       context: .
       dockerfile: apps/main-worker/event-driven/MainWorker/Dockerfile
     environment:
-      <<: *event-driven-broker
+      <<: *event-driven-kafka
       ASPNETCORE_HTTP_PORTS: 8080
       ConnectionStrings__PmsDb: "${E3_PMS_DB:-Host=postgres;Port=5432;Database=rental_management;Username=rental_management_user;Password=${PMS_DB_PASSWORD:-rental_management_password}}"
       Events__JournalPath: /app/state/main.jsonl
@@ -205,7 +243,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      event-driven-rabbitmq:
+      event-driven-kafka:
         condition: service_healthy
 
   event-driven-ota-a:
@@ -214,7 +252,7 @@ services:
       context: .
       dockerfile: apps/main-worker/event-driven/OtaAService/Dockerfile
     environment:
-      <<: *event-driven-broker
+      <<: *event-driven-kafka
       Destination__PmsBaseUrl: "${E3_PMS_URL:-http://academic-pms:8080}"
       Destination__SimulatorUrl: "${E3_OTA_A_URL:-http://ota-a-simulator:8080}"
       Destination__JournalPath: /app/state/ota-a.jsonl
@@ -227,7 +265,7 @@ services:
           create_host_path: false
       - event-driven-ota-a-state:/app/state
     depends_on:
-      event-driven-rabbitmq:
+      event-driven-kafka:
         condition: service_healthy
 
   event-driven-ota-b:
@@ -236,7 +274,7 @@ services:
       context: .
       dockerfile: apps/main-worker/event-driven/OtaBService/Dockerfile
     environment:
-      <<: *event-driven-broker
+      <<: *event-driven-kafka
       Destination__PmsBaseUrl: "${E3_PMS_URL:-http://academic-pms:8080}"
       Destination__SimulatorUrl: "${E3_OTA_B_URL:-http://ota-b-simulator:8080}"
       Destination__JournalPath: /app/state/ota-b.jsonl
@@ -249,7 +287,7 @@ services:
           create_host_path: false
       - event-driven-ota-b-state:/app/state
     depends_on:
-      event-driven-rabbitmq:
+      event-driven-kafka:
         condition: service_healthy
 
   lab-console:
@@ -266,7 +304,8 @@ volumes:
   postgres-data:
   batch-state:
   orchestration-state:
-  event-driven-rabbitmq-data:
+  orchestration-rabbitmq-data:
+  event-driven-kafka-data:
   event-driven-main-state:
   event-driven-ota-a-state:
   event-driven-ota-b-state:
