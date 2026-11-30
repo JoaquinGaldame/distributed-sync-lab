@@ -1,5 +1,7 @@
 **
 !apps/
+!apps/experiment-runner/
+!apps/experiment-runner/**
 !apps/academic-pms/
 !apps/academic-pms/**
 !apps/ota-a-simulator/

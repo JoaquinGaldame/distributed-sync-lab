@@ -13,6 +13,8 @@
   "setupSeconds": 900,
   "pollSeconds": 2,
   "batchIntervalSeconds": 10,
+  "pace": "sequential",
+  "faults": [],
   "profile": {
     "CountryCode": "AR",
     "City": "Buenos Aires",

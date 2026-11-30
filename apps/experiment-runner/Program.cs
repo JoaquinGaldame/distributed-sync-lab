@@ -1,9 +1,13 @@
-using System.Diagnostics;
-using System.Net;
-using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
 using ExperimentRunner;
+using IntegrationsCore.Source;
+
+if (args is ["proxy", var settingsPath])
+{
+    await OtaProxy.RunAsync(settingsPath);
+    return 0;
+}
 
 using var shutdown = new CancellationTokenSource();
 Console.CancelKeyPress += (_, signal) =>
@@ -39,7 +43,6 @@ try
     result.Phases.AddRange(steps.Select((step, index) => new Phase(index + 1, step)));
     Console.WriteLine($"Corrida {id} en {directory}");
     var prepared = false;
-    var strategyStarted = false;
     try
     {
         using var setup = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token);
@@ -52,12 +55,12 @@ try
             await using var input = File.OpenRead(file);
             result.InputSha256[label] = Convert.ToHexString(await SHA256.HashDataAsync(input, setup.Token));
         }
-        lab.Prepare();
+        lab.Prepare(scenario);
         prepared = true;
         await using var database = await lab.RestoreAsync(dumps, setup.Token);
         using var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(30) };
-        var pms = await lab.StartApisAsync(http, setup.Token);
-        var workload = new Workload(database, http, pms, scenario);
+        var endpoints = await lab.StartApisAsync(http, setup.Token);
+        var workload = new Workload(database, http, endpoints.Pms, scenario);
         (result.Sample, result.Channels) = await workload.SelectAsync(setup.Token);
         var propertyIds = result.Sample.Select(property => property.Id).ToArray();
         lab.Configure(scenario, propertyIds, result.Channels);
@@ -67,51 +70,12 @@ try
             await lab.BuildBatchAsync(setup.Token);
         else
         {
-            strategyStarted = true;
+            result.StrategyStarted = true;
             activation = await lab.StartStrategyAsync(http, setup.Token);
         }
-
-        using var run = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token);
-        run.CancelAfter(TimeSpan.FromSeconds(scenario.DurationSeconds));
-        var clock = Stopwatch.StartNew();
-        result.WorkloadStartedAtUtc = DateTimeOffset.UtcNow;
-        result.Status = "running";
-        foreach (var phase in result.Phases)
-        {
-            var wait = TimeSpan.FromSeconds(phase.Step.AtSeconds) - clock.Elapsed;
-            if (wait > TimeSpan.Zero)
-                await Task.Delay(wait, run.Token);
-            phase.StartedAtUtc = DateTimeOffset.UtcNow;
-            Console.WriteLine($"Fase {phase.Index} · {phase.Step.Kind}");
-            await workload.ApplyAsync(phase, result.Sample, result.Channels, run.Token);
-            if (activation is not null)
-            {
-                var requestId = Guid.NewGuid();
-                phase.RequestId = requestId;
-                using var response = await http.PostAsJsonAsync(new Uri(activation, "/synchronizations"),
-                    new { requestId, propertyIds }, run.Token);
-                var receipt = await Workload.ReadAsync(response, HttpStatusCode.Accepted, run.Token);
-                if (receipt.GetProperty("requestId").GetGuid() != requestId)
-                    throw new InvalidOperationException("La activación devolvió un identificador inesperado.");
-                phase.ActivationAcceptedAtUtc = DateTimeOffset.UtcNow;
-            }
-            else if (!strategyStarted)
-            {
-                strategyStarted = true;
-                await lab.StartStrategyAsync(http, run.Token);
-            }
-
-            while (true)
-            {
-                var entries = await lab.ReadJournalsAsync(run.Token);
-                if (Entry.Observed(strategy, phase, propertyIds, entries) &&
-                    await workload.CommandsSucceededAsync(phase, run.Token))
-                    break;
-                await Task.Delay(TimeSpan.FromSeconds(scenario.PollSeconds), run.Token);
-            }
-            phase.ObservedAtUtc = DateTimeOffset.UtcNow;
-        }
-        result.Status = "completed";
+        var verifier = new Convergence(new PmsReader(database), http, endpoints.OtaA, endpoints.OtaB, endpoints.Proxy, scenario);
+        await new Execution(lab, workload, verifier, http, endpoints.Proxy, activation, result, directory)
+            .RunAsync(shutdown.Token);
     }
     catch (OperationCanceledException)
     {
@@ -130,7 +94,7 @@ try
         {
             using var cleanup = new CancellationTokenSource(TimeSpan.FromMinutes(2));
             await CollectAsync(async () => { await lab.ComposeAsync(cleanup.Token, "stop"); });
-            if (strategyStarted)
+            if (result.StrategyStarted)
             {
                 foreach (var (service, file) in lab.Journals)
                 {
@@ -143,13 +107,18 @@ try
             }
             await CollectAsync(async () =>
             {
+                var traffic = await lab.ReadProxyJournalAsync(cleanup.Token);
+                await File.WriteAllTextAsync(Path.Combine(directory, "traffic.jsonl"), traffic, cleanup.Token);
+            });
+            await CollectAsync(async () =>
+            {
                 var logs = await lab.ComposeAsync(cleanup.Token, "logs", "--no-color", "--timestamps");
                 await File.WriteAllTextAsync(Path.Combine(directory, "compose.log"), logs, cleanup.Token);
             });
             if (result.CollectionErrors.Count == 0)
                 await CollectAsync(async () => { await lab.ComposeAsync(cleanup.Token, "down", "--volumes"); });
         }
-        Entry.Export(directory, result);
+        Entry.Export(directory, result, lab.Journals);
     }
 
     Console.WriteLine($"Resultado {result.Status}. Consultá {Path.Combine(directory, "run.json")}.");

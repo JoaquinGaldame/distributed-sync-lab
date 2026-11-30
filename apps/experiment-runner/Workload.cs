@@ -82,7 +82,7 @@ internal sealed class Workload(NpgsqlDataSource database, HttpClient http, Uri p
     public async Task ApplyAsync(Phase phase, Property[] sample, Channel[] channels, CancellationToken token)
     {
         var step = phase.Step;
-        if (step.Kind is "price" or "availability")
+        if (step.Kind is "price" or "availability" or "calendar")
         {
             await MutateCalendarAsync(phase, sample, token);
             return;
@@ -130,10 +130,22 @@ internal sealed class Workload(NpgsqlDataSource database, HttpClient http, Uri p
     {
         await using var connection = await database.OpenConnectionAsync(token);
         await using var transaction = await connection.BeginTransactionAsync(token);
-        var price = phase.Step.Kind == "price";
+        var prices = phase.Step.Kind is "price" or "calendar";
+        var availability = phase.Step.Kind is "availability" or "calendar";
         var day = scenario.From.AddDays(phase.Step.DayOffset ?? 0);
-        var changes = new List<(string Property, object Values)>();
+        var changes = new List<(string Property, object? Price, object? Availability)>();
         foreach (var property in sample)
+        {
+            var priceChange = prices ? await ChangeAsync(property, price: true) : null;
+            var availabilityChange = availability ? await ChangeAsync(property, price: false) : null;
+            changes.Add((property.Id, priceChange, availabilityChange));
+        }
+        await transaction.CommitAsync(token);
+        var confirmedAt = DateTimeOffset.UtcNow;
+        foreach (var change in changes)
+            phase.Mutations.Add(new(change.Property, null, confirmedAt, null, new { change.Price, change.Availability }));
+
+        async Task<object> ChangeAsync(Property property, bool price)
         {
             await using var read = new NpgsqlCommand(price
                 ? "SELECT nightly_amount FROM public.pms_rates WHERE id = @rate AND property_id = @property AND currency_code = 'ARS' FOR UPDATE"
@@ -153,8 +165,8 @@ internal sealed class Workload(NpgsqlDataSource database, HttpClient http, Uri p
             update.Parameters.AddWithValue("after", after);
             if (await update.ExecuteNonQueryAsync(token) != 1)
                 throw new InvalidOperationException($"Se esperaba exactamente una fila modificada para {property.Id}.");
-            changes.Add((property.Id, new { before, after, rateId = price ? (Guid?)property.RateId : null,
-                date = price ? null : day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) }));
+            return new { before, after, rateId = price ? (Guid?)property.RateId : null,
+                date = price ? null : day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) };
 
             void AddKeys(NpgsqlCommand command)
             {
@@ -165,18 +177,14 @@ internal sealed class Workload(NpgsqlDataSource database, HttpClient http, Uri p
                     command.Parameters.AddWithValue("day", day);
             }
         }
-        await transaction.CommitAsync(token);
-        var confirmedAt = DateTimeOffset.UtcNow;
-        foreach (var change in changes)
-            phase.Mutations.Add(new(change.Property, null, confirmedAt, null, change.Values));
     }
 
     public async Task<bool> CommandsSucceededAsync(Phase phase, CancellationToken token)
     {
         var ids = phase.Mutations.Where(mutation => mutation.OperationId.HasValue)
             .Select(mutation => mutation.OperationId!.Value).ToArray();
-        if (ids.Length == 0)
-            return true;
+        if (ids.Length != phase.Mutations.Count || ids.Length == 0)
+            return false;
         await using var query = database.CreateCommand("""
             SELECT count(*) FROM public.publication_operations
             WHERE operation_id = ANY(@ids) AND status = 'Succeeded'

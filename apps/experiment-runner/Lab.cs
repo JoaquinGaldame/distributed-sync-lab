@@ -20,11 +20,30 @@ internal sealed class Lab(string root, string directory, string project, string 
         _ => [("event-driven", "main.jsonl"), ("event-driven-ota-a", "ota-a.jsonl"), ("event-driven-ota-b", "ota-b.jsonl")]
     };
 
-    public void Prepare()
+    public void Prepare(Scenario scenario)
     {
+        var faults = (scenario.Faults ?? []).Where(fault => fault.AppliesTo(strategy) && fault.Kind != "broker-pause");
+        var settingsPath = Path.Combine(directory, "faults.json");
+        File.WriteAllText(settingsPath, JsonSerializer.Serialize(new ProxySettings(faults.ToArray()), Scenario.Json));
+        environment["LAB_FAULT_SETTINGS_FILE"] = settingsPath;
         File.WriteAllText(Path.Combine(directory, "compose.env"), "");
         File.WriteAllText(Path.Combine(directory, "compose.yaml"), """
             services:
+              experiment-faults:
+                build:
+                  context: .
+                  dockerfile: apps/experiment-runner/Dockerfile
+                ports: ["127.0.0.1::8080"]
+                networks:
+                  default:
+                    aliases: [experiment-fault-a, experiment-fault-b]
+                volumes:
+                  - type: bind
+                    source: "${LAB_FAULT_SETTINGS_FILE:-./tmp/experiment-faults.json}"
+                    target: /app/faults.json
+                    read_only: true
+                    bind:
+                      create_host_path: false
               postgres:
                 container_name: !reset null
                 ports: !override ["127.0.0.1::5432"]
@@ -43,6 +62,11 @@ internal sealed class Lab(string root, string directory, string project, string 
               event-driven:
                 ports: !override ["127.0.0.1::8080"]
             """);
+        foreach (var prefix in new[] { "BATCH", "E2", "E3" })
+        {
+            environment[prefix + "_OTA_A_URL"] = "http://experiment-fault-a:8080";
+            environment[prefix + "_OTA_B_URL"] = "http://experiment-fault-b:8080";
+        }
     }
 
     public async Task<NpgsqlDataSource> RestoreAsync(string[] dumps, CancellationToken token)
@@ -116,14 +140,18 @@ internal sealed class Lab(string root, string directory, string project, string 
         environment[variable] = path;
     }
 
-    public async Task<Uri> StartApisAsync(HttpClient http, CancellationToken token)
+    public async Task<(Uri Pms, Uri OtaA, Uri OtaB, Uri Proxy)> StartApisAsync(HttpClient http, CancellationToken token)
     {
-        await ComposeAsync(token, "up", "-d", PmsService, OtaAService, OtaBService);
+        await ComposeAsync(token, "up", "-d", PmsService, OtaAService, OtaBService, "experiment-faults");
         var pms = await EndpointAsync(PmsService, 8080, token);
+        var otaA = await EndpointAsync(OtaAService, 8080, token);
+        var otaB = await EndpointAsync(OtaBService, 8080, token);
+        var proxy = await EndpointAsync("experiment-faults", 8080, token);
         await ReadyAsync(http, new Uri(pms, "/health"), token);
-        foreach (var service in new[] { OtaAService, OtaBService })
-            await ReadyAsync(http, new Uri(await EndpointAsync(service, 8080, token), "/health/ready"), token);
-        return pms;
+        foreach (var endpoint in new[] { otaA, otaB })
+            await ReadyAsync(http, new Uri(endpoint, "/health/ready"), token);
+        await ReadyAsync(http, new Uri(proxy, "/status"), token);
+        return (pms, otaA, otaB, proxy);
     }
 
     public Task<string> BuildBatchAsync(CancellationToken token) => ComposeAsync(token, "build", "batch");
@@ -139,20 +167,12 @@ internal sealed class Lab(string root, string directory, string project, string 
         return endpoint;
     }
 
-    public async Task<Entry[]> ReadJournalsAsync(CancellationToken token)
-    {
-        var entries = new List<Entry>();
-        foreach (var (service, file) in Journals)
-        {
-            if (strategy == "e3" && service == MainService)
-                continue;
-            var path = "/app/state/" + file;
-            var content = await ComposeAsync(token, "exec", "-T", service, "sh", "-c",
-                "if [ -f \"$1\" ]; then cat \"$1\"; fi", "journal", path);
-            entries.AddRange(Entry.Read(content));
-        }
-        return entries.ToArray();
-    }
+    public Task<string> ReadProxyJournalAsync(CancellationToken token) =>
+        ComposeAsync(token, "logs", "--no-color", "--no-log-prefix", "experiment-faults");
+
+    public Task<string> SetBrokerPausedAsync(bool paused, CancellationToken token) =>
+        ComposeAsync(token, paused ? "pause" : "unpause",
+            strategy == "e2" ? "worker-orchestration-rabbitmq" : "event-driven-kafka");
 
     private async Task<Uri> EndpointAsync(string service, int port, CancellationToken token)
     {

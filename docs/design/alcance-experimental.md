@@ -54,6 +54,8 @@ Un fallo parcial conserva evidencia por destino y dimensión. Si B solo aplicó 
 
 Para comparar se fijan estado inicial, muestra, contratos y versión de la biblioteca, horario y orden de mutaciones, recursos, condiciones de fallo externo, plazo y frecuencia de comprobación. La latencia parte del commit fuente e incluye la espera del barrido en E1. Los fallos propios de una arquitectura se informan con su punto de inyección y se interpretan por separado de los fallos comunes.
 
+El Runner distingue cargas secuenciales dependientes de la convergencia observada y cargas a ritmo fijo con un plazo común. Las lecturas externas son independientes del proxy que introduce fallos y contabiliza tráfico. El resultado indica convergencia observada dentro del plazo y registra por separado las expectativas superadas, los fallos efectivamente aplicados y las métricas sin evidencia suficiente. [Protocolo del Experiment Runner](../../apps/experiment-runner/README.md).
+
 `integrations-core` aporta lectura de fuente, representación semántica, validación, transformaciones, solicitudes declarativas e interpretación verificable de respuestas. La coordinación, el envío, la persistencia operacional, los reintentos y la recuperación pertenecen a las estrategias. La [biblioteca existente](../../apps/main-worker/integrations-core/README.md) y sus contratos compatibles son el punto de partida de la etapa 2.
 
 ## Validación manual

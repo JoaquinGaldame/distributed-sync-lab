@@ -6,6 +6,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Npgsql" Version="10.0.3" />
+    <ProjectReference Include="../main-worker/integrations-core/IntegrationsCore.csproj" />
   </ItemGroup>
 </Project>
