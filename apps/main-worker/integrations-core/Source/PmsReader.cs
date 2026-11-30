@@ -10,25 +10,51 @@ public sealed class PmsReader(NpgsqlDataSource dataSource)
         PublicationKey publication, DateWindow window, long? contentVersion = null,
         CancellationToken cancellationToken = default)
     {
+        var result = await ReadSnapshotsAsync(
+            publication.PropertyId, [publication.ChannelId], window, contentVersion, cancellationToken);
+        return new(result.Value?[0], result.Issue);
+    }
+
+    public async Task<PmsReadResult<PmsCalendarSources>> ReadCalendarAsync(
+        string propertyId, long otaAChannelId, long otaBChannelId, DateWindow window,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await ReadSnapshotsAsync(propertyId, [otaAChannelId, otaBChannelId], window, null, cancellationToken);
+        if (result.Value is not { } sources)
+            return new(null, result.Issue);
+        if (sources[0].Publication.ChannelCode != "ota-a" || sources[1].Publication.ChannelCode != "ota-b")
+            return new(null, new("channel_mismatch", "channel", "Los IDs deben corresponder a OTA A y OTA B, respectivamente."));
+        return new(new PmsCalendarSources(sources[0], sources[1]), null);
+    }
+
+    private async Task<PmsReadResult<PmsSnapshot[]>> ReadSnapshotsAsync(
+        string propertyId, IReadOnlyList<long> channelIds, DateWindow window, long? contentVersion,
+        CancellationToken cancellationToken)
+    {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
         await using (var readOnly = new NpgsqlCommand("SET TRANSACTION READ ONLY", connection, transaction))
             await readOnly.ExecuteNonQueryAsync(cancellationToken);
 
-        var content = await ReadContent(connection, transaction, publication.PropertyId, contentVersion, cancellationToken);
+        var content = await ReadContent(connection, transaction, propertyId, contentVersion, cancellationToken);
         if (content is null)
-            return Missing<PmsSnapshot>(contentVersion.HasValue ? "content_version_not_found" : "property_not_found", "property");
+            return Missing<PmsSnapshot[]>(contentVersion.HasValue ? "content_version_not_found" : "property_not_found", "property");
 
-        var channel = await ReadPublication(connection, transaction, publication, cancellationToken);
-        if (channel is null)
-            return Missing<PmsSnapshot>("channel_not_found", "channel");
+        var channels = new List<PmsPublication>(channelIds.Count);
+        foreach (var channelId in channelIds)
+        {
+            var channel = await ReadPublication(connection, transaction, new(propertyId, channelId), cancellationToken);
+            if (channel is null)
+                return Missing<PmsSnapshot[]>("channel_not_found", "channel");
+            channels.Add(channel);
+        }
 
         var resources = await ReadRows(connection, transaction, """
             SELECT id, resource_key, name
             FROM public.property_resources
             WHERE property_id = @property AND is_reservable AND is_active
             ORDER BY resource_key
-            """, publication.PropertyId,
+            """, propertyId,
             r => new PmsResource(r.GetGuid(0), r.GetString(1), r.GetString(2)), cancellationToken);
 
         var rates = await ReadRows(connection, transaction, """
@@ -37,7 +63,7 @@ public sealed class PmsReader(NpgsqlDataSource dataSource)
             WHERE property_id = @property AND starts_on < @until AND ends_on > @from
               AND (resource_id IS NULL OR resource_id = @resource)
             ORDER BY starts_on, ends_on, id
-            """, publication.PropertyId,
+            """, propertyId,
             r => new PmsRate(r.GetGuid(0), r.IsDBNull(1) ? null : r.GetGuid(1),
                 r.GetFieldValue<DateOnly>(2), r.GetFieldValue<DateOnly>(3), r.GetDecimal(4), r.GetString(5)),
             cancellationToken, parameters =>
@@ -52,12 +78,13 @@ public sealed class PmsReader(NpgsqlDataSource dataSource)
             FROM public.calendar_days
             WHERE property_id = @property AND date >= @from AND date < @until
             ORDER BY date
-            """, publication.PropertyId,
+            """, propertyId,
             r => new ObservedCalendarDay(r.GetFieldValue<DateOnly>(0), r.GetBoolean(1)), cancellationToken,
             parameters => AddWindow(parameters, window));
 
         await transaction.CommitAsync(cancellationToken);
-        return new(new PmsSnapshot(content, channel, window, resources, rates, days), null);
+        return new(channels.Select(channel => new PmsSnapshot(content, channel, window, resources, rates, days)).ToArray(),
+            null);
     }
 
     public async Task<PmsReadResult<PmsPublication>> ReadPublicationAsync(

@@ -25,9 +25,9 @@ public sealed class OtaAAdapter(string channelCode)
         if (CheckSource(source, channelCode) is { } issue)
             return ProjectionPlan.Rejected(issue);
         var issues = ValidateContent(source.Content, scenario);
-        _ = Calendar(source, prices: true, availability: false, issues);
+        ValidateNightlyRates(source, issues);
         var ids = Resolve(source, mappings, issues);
-        var currencyId = ResolveCurrency(source, profile, issues);
+        var currencyId = ResolveCurrency(Currency(source, issues), profile, issues);
         var resource = source.ReservableResources[0];
         if (!ValidText(resource.Name, 200))
             issues.Add(Missing("resource.name"));
@@ -109,24 +109,14 @@ public sealed class OtaAAdapter(string channelCode)
     public ProjectionPlan PrepareCalendar(PmsSnapshot source, OtaAProfile profile, IReadOnlyList<ExternalMapping> mappings,
         bool prices = true, bool availability = true)
     {
-        if (CheckSource(source, channelCode) is { } issue)
+        if (CheckCalendarSource(source, channelCode) is { } issue)
             return ProjectionPlan.Rejected(issue);
         var issues = new List<IntegrationIssue>();
         var ids = Resolve(source, mappings, issues);
         var expected = Calendar(source, prices, availability, issues);
-        var currencyId = prices ? ResolveCurrency(source, profile, issues) : 0;
-        foreach (var day in expected.Where(day => day.Price is decimal price &&
-                     (price > 9999999999.99m || decimal.Round(price, 2) != price)))
-            issues.Add(new("unrepresentable_price", "price", "El precio excede el rango o la precisión de OTA A.", day.Date));
+        var currencyId = prices ? ResolveCurrency(CalendarCurrencyCode, profile, issues) : 0;
         if (issues.Count > 0)
             return ProjectionPlan.Rejected(issues);
-
-        var days = expected.Where(day => day.Price.HasValue || day.Available.HasValue)
-            .Select(day => new CalendarWriteDay(day.Date, day.Price,
-                day.Available is bool available ? (available ? 1 : 0) : null,
-                day.Available is bool open ? (open ? 0 : 1) : null)).ToArray();
-        if (days.Length == 0)
-            return new([], [], [], [], expected);
 
         var pending = new List<ExternalResourceKey>();
         if (!ids.Property.HasValue) pending.Add(ids.PropertyKey);
@@ -135,6 +125,9 @@ public sealed class OtaAAdapter(string channelCode)
         if (pending.Count > 0)
             return new([], pending, [], [], expected);
 
+        var days = expected.Select(day => new CalendarWriteDay(day.Date, day.Price,
+            day.Available is bool available ? (available ? 1 : 0) : null,
+            day.Available is bool open ? (open ? 0 : 1) : null)).ToArray();
         var write = RemoteRequest.WithBody("POST", "/availability/sync",
             new CalendarWrite(ids.Property!.Value, ids.Unit!.Value, ids.Plan!.Value, days));
         var read = RemoteRequest.WithBody("POST", "/availability/list",
@@ -146,8 +139,17 @@ public sealed class OtaAAdapter(string channelCode)
         AddCheck(CalendarDimension.Availability, days.Where(day => day.Closed.HasValue).Select(day =>
             new ExpectedRow([ExpectedValue.From("date", day.Date), ExpectedValue.From("closed", day.Closed),
                 ExpectedValue.From("available_units", day.AvailableUnits)])));
+        var preconditions = new List<RemoteCheck>();
+        if (prices)
+        {
+            var currency = new RemoteCheck(Get(PropertyPath(ids.Property.Value)),
+                [ExpectedValue.From("data.property.id", ids.Property.Value), ExpectedValue.From("data.property.currencyId", currencyId)],
+                Dimension: CalendarDimension.Price);
+            preconditions.Add(currency);
+            checks.Add(currency);
+        }
         return new([new("calendar", write, CalendarDimensions: dimensions)], [], [], checks, expected,
-            Preconditions: prices ? [CurrencyCheck(PropertyPath(ids.Property.Value), currencyId)] : []);
+            Preconditions: preconditions);
 
         void AddCheck(CalendarDimension dimension, IEnumerable<ExpectedRow> rows)
         {
@@ -185,9 +187,8 @@ public sealed class OtaAAdapter(string channelCode)
 
     private static string PropertyPath(long id) => $"/properties/{id.ToString(CultureInfo.InvariantCulture)}";
 
-    private static int ResolveCurrency(PmsSnapshot source, OtaAProfile profile, List<IntegrationIssue> issues)
+    private static int ResolveCurrency(string? currency, OtaAProfile profile, List<IntegrationIssue> issues)
     {
-        var currency = Currency(source, issues);
         if (currency is null) return 0;
         if (profile.CurrencyIds.TryGetValue(currency, out var id) && id > 0) return id;
         issues.Add(new("unsupported_currency", "currency", "La moneda PMS no tiene una correspondencia en el catálogo de OTA A."));

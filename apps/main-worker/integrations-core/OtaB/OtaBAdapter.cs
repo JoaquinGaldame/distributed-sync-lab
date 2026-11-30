@@ -25,7 +25,7 @@ public sealed class OtaBAdapter(string channelCode)
         if (CheckSource(source, channelCode) is { } issue)
             return ProjectionPlan.Rejected(issue);
         var issues = ValidateContent(source.Content, scenario);
-        _ = Calendar(source, prices: true, availability: false, issues);
+        ValidateNightlyRates(source, issues);
         var key = Accommodation(source.Publication.Key);
         var id = ReadId(source.Publication, mappings, key, issues);
         var currency = Currency(source, issues);
@@ -80,35 +80,16 @@ public sealed class OtaBAdapter(string channelCode)
     public ProjectionPlan PrepareCalendar(PmsSnapshot source, OtaBProfile profile, IReadOnlyList<ExternalMapping> mappings,
         bool prices = true, bool availability = true)
     {
-        if (CheckSource(source, channelCode) is { } issue)
+        if (CheckCalendarSource(source, channelCode) is { } issue)
             return ProjectionPlan.Rejected(issue);
         var issues = new List<IntegrationIssue>();
         var key = Accommodation(source.Publication.Key);
         var id = ReadId(source.Publication, mappings, key, issues);
         var expected = Calendar(source, prices, availability, issues);
-        var currency = prices ? Currency(source, issues) : null;
-        var precision = currency is null ? null : ResolvePrecision(currency, profile, issues);
-        var pricePeriods = new List<PricePeriod>();
-        if (precision is int decimals)
-        {
-            var factor = decimals switch { 0 => 1m, 1 => 10m, 2 => 100m, 3 => 1000m, 4 => 10000m, 5 => 100000m, _ => 1000000m };
-            foreach (var day in expected.Where(day => day.Price.HasValue))
-            {
-                var amount = day.Price!.Value;
-                if (amount > long.MaxValue / factor || decimal.Truncate(amount * factor) != amount * factor)
-                    issues.Add(new("unrepresentable_price", "price",
-                        "El precio no se representa exactamente en unidades menores de OTA B.", day.Date));
-                else
-                    pricePeriods.Add(new(day.Date, day.Date.AddDays(1), (long)(amount * factor)));
-            }
-        }
+        if (prices && (!profile.CurrencyDecimals.TryGetValue(CalendarCurrencyCode, out var decimals) || decimals != 2))
+            issues.Add(new("unsupported_currency", "currency", "OTA B debe configurar ARS con dos decimales."));
         if (issues.Count > 0) return ProjectionPlan.Rejected(issues);
 
-        var availabilityPeriods = expected.Where(day => day.Available.HasValue)
-            .Select(day => new AvailabilityPeriod(day.Date, day.Date.AddDays(1), day.Available!.Value ? "OPEN" : "BLOCKED"))
-            .ToArray();
-        if (pricePeriods.Count == 0 && availabilityPeriods.Length == 0)
-            return new([], [], [], [], expected);
         if (id is not Guid existing)
             return new([], [key], [], [], expected);
 
@@ -117,19 +98,24 @@ public sealed class OtaBAdapter(string channelCode)
         var steps = new List<PreparedStep>();
         var checks = new List<RemoteCheck>();
         var preconditions = new List<RemoteCheck>();
-        if (pricePeriods.Count > 0)
+        if (prices)
         {
+            var pricePeriods = expected.Select(day =>
+                new PricePeriod(day.Date, day.Date.AddDays(1), (long)(day.Price!.Value * 100m))).ToArray();
             var write = RemoteRequest.WithBody("PUT", path + "/prices", new { Periods = pricePeriods });
             steps.Add(new("prices", write, CalendarDimensions: [CalendarDimension.Price]));
             var rows = pricePeriods.Select(period => new ExpectedRow(
                 [ExpectedValue.From("date", period.From), ExpectedValue.From("amountMinor", period.AmountMinor),
                     ExpectedValue.From("priceSource", "OVERRIDE")])).ToArray();
-            checks.Add(new(read, [ExpectedValue.From("data.listingId", existing), ExpectedValue.From("data.currencyCode", currency)],
+            checks.Add(new(read,
+                [ExpectedValue.From("data.listingId", existing), ExpectedValue.From("data.currencyCode", CalendarCurrencyCode)],
                 "data.days", rows, CalendarDimension.Price));
-            preconditions.Add(CurrencyCheck(path, currency!));
+            preconditions.Add(CurrencyCheck(path, CalendarCurrencyCode));
         }
-        if (availabilityPeriods.Length > 0)
+        if (availability)
         {
+            var availabilityPeriods = expected.Select(day =>
+                new AvailabilityPeriod(day.Date, day.Date.AddDays(1), day.Available!.Value ? "OPEN" : "BLOCKED")).ToArray();
             var write = RemoteRequest.WithBody("PUT", path + "/availability", new { Periods = availabilityPeriods });
             steps.Add(new("availability", write, CalendarDimensions: [CalendarDimension.Availability]));
             var rows = availabilityPeriods.Select(period => new ExpectedRow(

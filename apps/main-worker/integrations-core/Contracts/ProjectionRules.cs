@@ -15,6 +15,8 @@ internal sealed record CommonLocation(
 
 internal static class ProjectionRules
 {
+    internal const string CalendarCurrencyCode = "ARS";
+
     internal static IntegrationIssue Missing(string field) =>
         new("required_data_missing", field, "Falta un dato requerido o su valor no es válido para el destino.");
 
@@ -36,6 +38,17 @@ internal static class ProjectionRules
             return new("property_mismatch", "property", "La propiedad fuente no coincide con la publicación.");
         return source.ReservableResources.Count == 1 ? null
             : new("unsupported_cardinality", "property_resources", "La muestra requiere exactamente un recurso activo y reservable.");
+    }
+
+    internal static IntegrationIssue? CheckCalendarSource(PmsSnapshot source, string channelCode)
+    {
+        if (CheckSource(source, channelCode) is { } issue)
+            return issue;
+        if (source.Publication.DesiredPublished != true)
+            return new("publication_not_published", "publication", "La campaña requiere una publicación vigente en el PMS.");
+        return string.IsNullOrWhiteSpace(source.Publication.ExternalPropertyId)
+            ? new("missing_external_id", "publications.external_property_id", "Falta la referencia principal de la publicación en el PMS.")
+            : null;
     }
 
     internal static List<IntegrationIssue> ValidateContent(PmsContent content, ScenarioProfile profile)
@@ -79,6 +92,12 @@ internal static class ProjectionRules
         return null;
     }
 
+    internal static void ValidateNightlyRates(PmsSnapshot source, List<IntegrationIssue> issues)
+    {
+        for (var date = source.Window.From; date < source.Window.Until; date = date.AddDays(1))
+            RateForNight(source.Rates, date, issues);
+    }
+
     internal static ExpectedDay[] Calendar(
         PmsSnapshot source, bool prices, bool availability, List<IntegrationIssue> issues)
     {
@@ -93,20 +112,34 @@ internal static class ProjectionRules
         for (var index = 0; index < result.Length; index++)
         {
             var date = source.Window.From.AddDays(index);
-            PmsRate? rate = null;
-            if (prices)
+            var rate = RateForNight(source.Rates, date, issues);
+            if (rate is not null)
             {
-                var candidates = source.Rates.Where(x => x.From <= date && x.Until > date).Take(2).ToArray();
-                if (candidates is [var only] && only.Amount > 0)
-                    rate = only;
-                else
-                    issues.Add(new(candidates.Length > 1 ? "overlapping_rates" : "missing_price",
-                        "pms_rates", "La fecha requiere exactamente una tarifa positiva aplicable.", date));
+                if (rate.CurrencyCode != CalendarCurrencyCode)
+                    issues.Add(new("unsupported_currency", "pms_rates.currency_code", "La campaña requiere tarifas en ARS.", date));
+                if (rate.Amount > 9999999999.99m || decimal.Round(rate.Amount, 2) != rate.Amount)
+                    issues.Add(new("unrepresentable_price", "pms_rates.nightly_amount",
+                        "La tarifa debe caber en numeric(12,2), el límite de OTA A.", date));
             }
-            bool? available = availability && observations.TryGetValue(date, out var observed) ? observed : null;
-            result[index] = new(date, rate?.Amount, rate?.CurrencyCode, available);
+
+            var hasObservation = observations.TryGetValue(date, out var observed);
+            if (!hasObservation)
+                issues.Add(new("missing_availability", "calendar_days", "Falta la observación de disponibilidad para la fecha.", date));
+
+            result[index] = new(date, prices ? rate?.Amount : null, prices ? rate?.CurrencyCode : null,
+                availability && hasObservation ? observed : null);
         }
         return result;
+    }
+
+    private static PmsRate? RateForNight(IReadOnlyList<PmsRate> rates, DateOnly date, List<IntegrationIssue> issues)
+    {
+        var candidates = rates.Where(rate => rate.From <= date && rate.Until > date).Take(2).ToArray();
+        if (candidates is [var only] && only.Amount > 0)
+            return only;
+        issues.Add(new(candidates.Length > 1 ? "overlapping_rates" : "missing_price",
+            "pms_rates", "La fecha requiere exactamente una tarifa positiva aplicable.", date));
+        return null;
     }
 
     internal static ExternalResourceKey Accommodation(PublicationKey key) =>

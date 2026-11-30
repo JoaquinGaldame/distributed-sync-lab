@@ -33,7 +33,8 @@ Agregá una referencia al proyecto desde el consumidor, ajustando la ruta relati
 ## Entradas
 
 - `PmsReader` recibe un `NpgsqlDataSource` administrado por el consumidor. Usá credenciales con permiso de lectura sobre las tablas del PMS. Las consultas del escenario completo requieren el esquema ampliado y propiedades con tarifas y recursos previamente preparados.
-- `PublicationKey` identifica la propiedad y el canal PMS. Cada adaptador se instancia con el código de su canal. `ReadAsync` también recibe el intervalo y, opcionalmente, la versión de contenido. `ReadPublicationAsync` y `ReadPublicationCommandAsync` permiten consultar por separado la publicación actual y el comando registrado.
+- Para el calendario experimental, usá `PmsReader.ReadCalendarAsync(propertyId, otaAChannelId, otaBChannelId, window)` una vez por alojamiento y ventana. Pasá `Value.OtaA` y `Value.OtaB` a sus respectivos adaptadores. Las dos publicaciones y los datos compartidos de calendario se leen en una sola transacción de solo lectura con aislamiento `REPEATABLE READ`.
+- `PublicationKey` identifica la propiedad y el canal PMS. Cada adaptador se instancia con el código de su canal. Para lecturas individuales, `ReadAsync` recibe una publicación, un intervalo y, opcionalmente, la versión de contenido. `ReadPublicationAsync` y `ReadPublicationCommandAsync` consultan la publicación actual y el comando registrado, respectivamente.
 - `ScenarioProfile`, `OtaAProfile` y `OtaBProfile` documentan los datos explícitos del escenario. Los IDs, códigos y precisiones de moneda deben resolverse desde los catálogos efectivos del entorno. Para una comparación reproducible, conservá la misma configuración en las tres estrategias.
 - `ExternalMapping` representa una identidad devuelta por el destino. La clave incluye propiedad, canal y recurso. Para el identificador principal también se acepta el valor de la publicación del PMS.
 
@@ -43,9 +44,9 @@ Agregá una referencia al proyecto desde el consumidor, ajustando la ruta relati
 2. Si `Issues` tiene elementos, registrá sus códigos, campos y fechas. Si el plan es válido, ejecutá y comprobá sus `Preconditions` antes de procesar los pasos. Entre ellas se verifica la moneda remota antes de modificar precios existentes.
 3. Ejecutá `ReadySteps` en el orden entregado. Cada paso contiene el método, ruta relativa y cuerpo JSON listo para enviar. La estrategia controla qué hacer ante una llamada con resultado ambiguo.
 4. En un alta encadenada, leé el ID de la respuesta exitosa con `step.GeneratedId.Read(responseJson)` y conservá la correspondencia. Prepará de nuevo con las mismas entradas de contenido y las referencias acumuladas. Aplicá los pasos pendientes y omití los pasos con la misma clave que ya concluyeron para esa operación lógica. En A se obtiene primero el ID de propiedad, luego el de unidad y después el de plan. En B solo se obtiene el del anuncio. `PendingIdentities` indica las referencias que todavía hacen falta para completar la preparación o verificar el resultado. Los mismos nombres de paso se pueden volver a usar en otra operación lógica.
-5. Cuando se resuelvan las referencias, usá las solicitudes de `Checks` y `RemoteCheck.Matches` con el estado HTTP y el JSON de respuesta. En calendario, cada escritura indica las dimensiones que toca y cada comprobación declara su dimensión. En el retiro se verifica un 404 del recurso consultado. `ExpectedDays` conserva la expectativa semántica con valores nulos para dimensiones no solicitadas o sin dato de disponibilidad.
+5. Cuando se resuelvan las referencias, usá las solicitudes de `Checks` y `RemoteCheck.Matches` con el estado HTTP y el JSON de respuesta. En calendario, cada escritura indica las dimensiones que toca y deben coincidir todas las comprobaciones de la dimensión que se evalúa. En OTA A la comprobación del precio incluye el detalle de la moneda de la propiedad. En el retiro se verifica un 404 del recurso consultado. `ExpectedDays` conserva la expectativa semántica con valores nulos para dimensiones no solicitadas.
 
-Para una fecha sin observación, se omite la disponibilidad de esa fecha. Si todas las fechas carecen de observación y se pidió únicamente disponibilidad, el plan puede ser válido y quedar sin pasos. Ese resultado identifica un intervalo sin disponibilidad por aplicar.
+La [campaña experimental](../../../docs/design/alcance-experimental.md) exige una publicación vinculada, una tarifa representable en ARS y una observación de disponibilidad para cada noche. `PrepareCalendar` valida la cobertura de ambas dimensiones incluso al preparar una sola. Ejecutá un plan de calendario cuando sea válido y se hayan resuelto todas sus `PendingIdentities`.
 
 El esquema actual del PMS admite una referencia externa principal. La persistencia de referencias adicionales, la invalidación de correspondencias tras un retiro y el control de resultados tardíos se integrarán con el PMS en un cambio posterior. El consumidor también administra las llamadas, reintentos, timeouts, cursores y telemetría.
 
@@ -57,7 +58,7 @@ El esquema actual del PMS admite una referencia externa principal. La persistenc
 | Actualización de contenido de una publicación cerrada | Ambos destinos conservan su estado de cierre |
 | Falta un dato obligatorio, una tarifa o una correspondencia de catálogo | Se devuelve un código con el campo o la fecha afectados |
 | Falta el ID de una unidad o un plan | A indica qué identidad falta y prepara únicamente las solicitudes con dependencias resueltas |
-| Falta una observación de calendario | Se omite la disponibilidad de ese día y el precio se mantiene verificable por separado si se solicitó |
+| Falta una observación de calendario | Se devuelve `missing_availability` para la fecha y el plan queda rechazado |
 | Dos tarifas coinciden en una noche | Se devuelve `overlapping_rates` para la fecha |
 | OTA B aplicó precios y falló disponibilidad | La comprobación de precio puede ser exitosa. La de disponibilidad se evalúa y recupera por su cuenta |
 | Cerrar, abrir y retirar | Cerrar y abrir conservan el ID y cambian el estado general. Tras retirar, la consulta del ID devuelve 404 |

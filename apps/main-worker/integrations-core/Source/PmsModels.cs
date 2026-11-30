@@ -24,4 +24,6 @@ public sealed record PmsSnapshot(
     IReadOnlyList<PmsResource> ReservableResources, IReadOnlyList<PmsRate> Rates,
     IReadOnlyList<ObservedCalendarDay> Observations);
 
+public sealed record PmsCalendarSources(PmsSnapshot OtaA, PmsSnapshot OtaB);
+
 public sealed record PmsReadResult<T>(T? Value, IntegrationIssue? Issue) where T : class;

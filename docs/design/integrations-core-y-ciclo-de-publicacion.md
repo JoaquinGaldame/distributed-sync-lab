@@ -16,7 +16,7 @@ La [línea base v1](../database/academic-pms/v1/README.md) contiene `properties`
 - `calendar_days` provee la disponibilidad observada por alojamiento. Dada la muestra de un único recurso, se proyecta al recurso reservable. Las reservas y los mantenimientos pertenecen al PMS. Su efecto en el calendario comparado requiere definir un escenario con reglas de estados y precedencia.
 - `channels` y `publications` proveen la configuración del canal, la intención de publicación y la referencia externa principal. `publication_operations` conserva el comando, la secuencia, el resultado y el estado externo observado reportado.
 
-La lectura combinada usa una transacción PostgreSQL de solo lectura con aislamiento `REPEATABLE READ`. Cuando se pide una versión histórica, la fecha lógica de esa instantánea aplica al contenido de la propiedad. Recursos, tarifas, calendario y configuración se leen del estado visible al comienzo de la consulta. La secuencia de `operational_changes` identifica cambios del PMS y no alcanza para reconstruir un calendario histórico.
+La lectura combinada de calendario usa una transacción PostgreSQL de solo lectura con aislamiento `REPEATABLE READ` para las dos publicaciones y sus datos fuente compartidos. Cuando se pide una versión histórica en una lectura individual, la fecha lógica de esa instantánea aplica al contenido de la propiedad. Recursos, tarifas, calendario y configuración se leen del estado visible al comienzo de la consulta. La secuencia de `operational_changes` identifica cambios del PMS y no alcanza para reconstruir un calendario histórico.
 
 ## Matriz de contenido
 
@@ -35,14 +35,14 @@ El plan de OTA A es una representación comercial del destino. Su identidad se a
 
 ## Matriz de calendario
 
-El intervalo es inclusivo desde `From` y exclusivo hasta `Until`, con entre 1 y 730 noches. Se puede preparar una dimensión individual o ambas.
+El intervalo es inclusivo desde `From` y exclusivo hasta `Until`, con entre 1 y 730 noches. La primera campaña exige cobertura de ambas dimensiones y tarifas en ARS. Sobre una muestra elegible se puede preparar una dimensión individual o ambas.
 
 | Dimensión | Regla fuente | OTA A | OTA B | Verificación |
 |---|---|---|---|---|
 | Precio | Una tarifa vigente de `pms_rates`; se informa ausencia o superposición por fecha | `POST /availability/sync` con precio decimal de hasta dos decimales | `PUT /listings/{id}/prices`, con importes enteros en unidades menores y conversión exacta | Comparar el precio por fecha; B debe informar `OVERRIDE` |
 | Disponible | `calendar_days.is_available = true` | `available_units=1`, `closed=0` | `OPEN` | Comparar fecha, inventario y estado en A, y fecha y estado en B |
 | No disponible | `calendar_days.is_available = false` | `available_units=0`, `closed=1` | `BLOCKED` | Comparar ambos estados por fecha. La observación no identifica la causa del bloqueo |
-| Sin observación | Falta la fila de la fecha | Omitir el bloque de inventario | Omitir el intervalo de disponibilidad | Se conserva disponibilidad indeterminada en el estado esperado. El estado remoto de esa fecha queda fuera de la verificación |
+| Sin observación | Falta la fila de la fecha | Rechazar la preparación | Rechazar la preparación | Informar `missing_availability` con la fecha afectada |
 
 OTA A agrupa precio y disponibilidad en una escritura cuando corresponde y consulta con `POST /availability/list`. OTA B separa sus escrituras y consulta con `GET /listings/{id}/calendar`. Cada dimensión tiene su propio criterio de comprobación. Se puede verificar el precio aplicado por OTA B aun cuando la escritura de disponibilidad haya fallado. La estrategia conserva ambos resultados y puede recuperar la dimensión pendiente sin repetir la exitosa.
 
