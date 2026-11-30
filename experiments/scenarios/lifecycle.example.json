@@ -1,0 +1,44 @@
+{
+  "name": "ciclo-de-publicacion",
+  "dataset": "Inside Airbnb Buenos Aires. Reemplazar por fecha, URL y SHA-256 de listings.csv y calendar.csv utilizados.",
+  "seed": "ciclo-de-publicacion-1",
+  "sampleSize": 3,
+  "from": "2026-07-08",
+  "until": "2026-07-15",
+  "workload": "experiments/workloads/lifecycle.json",
+  "pmsDump": "tmp/experiment-seeds/pms.dump",
+  "otaADump": "tmp/experiment-seeds/ota-a.dump",
+  "otaBDump": "tmp/experiment-seeds/ota-b.dump",
+  "durationSeconds": 600,
+  "setupSeconds": 900,
+  "pollSeconds": 2,
+  "batchIntervalSeconds": 10,
+  "profile": {
+    "CountryCode": "AR",
+    "City": "Buenos Aires",
+    "Timezone": "America/Argentina/Buenos_Aires",
+    "MaxGuests": 2,
+    "MaxAdults": 2,
+    "MaxChildren": 0
+  },
+  "otaAProfile": {
+    "PropertyTypeId": 1,
+    "UnitTypeId": 1,
+    "LanguageId": 14,
+    "CancellationPolicyId": 1,
+    "CurrencyIds": { "ARS": 3 },
+    "RatePlanName": "Plan experimental"
+  },
+  "otaBProfile": {
+    "CategoryCode": "APARTMENT",
+    "RentalModeByRoomType": {
+      "ENTIRE_HOME": "ENTIRE_PLACE",
+      "PRIVATE_ROOM": "PRIVATE_SPACE",
+      "SHARED_ROOM": "SHARED_SPACE",
+      "HOTEL_ROOM": "PRIVATE_SPACE"
+    },
+    "LanguageCode": "es-AR",
+    "CancellationTermCode": "NO_REFUND",
+    "CurrencyDecimals": { "ARS": 2 }
+  }
+}

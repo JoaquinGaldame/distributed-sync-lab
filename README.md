@@ -211,6 +211,7 @@ E1 ejecuta un único proceso. E2 y E3 ejecutan un Main Worker y dos servicios es
 * [E1 Batch centralizado](./apps/main-worker/batch/README.md) con alta masiva, reconciliación de contenido y calendario, ciclo de publicación y recuperación mediante JSONL.
 * [E2 Worker Orchestration](./apps/main-worker/worker-orchestration/README.md) con recepción de pedidos en RabbitMQ y coordinación por HTTP síncrono.
 * [E3 Event Driven](./apps/main-worker/event-driven/README.md) con eventos en Kafka y consumo independiente por OTA.
+* [Experiment Runner](./apps/experiment-runner/README.md) para restaurar la línea base, aplicar el mismo workload y exportar evidencia por corrida.
 
 La [especificación canónica](./docs/design/alcance-experimental.md) fija las operaciones, los criterios de evaluación y el procedimiento manual desde OTA vacías.
 

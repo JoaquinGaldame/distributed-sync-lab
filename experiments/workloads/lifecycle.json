@@ -1,0 +1,10 @@
+[
+  { "kind": "publish", "atSeconds": 0 },
+  { "kind": "content", "atSeconds": 30, "namePrefix": "Ficha experimental" },
+  { "kind": "price", "atSeconds": 60, "price": 50001.25 },
+  { "kind": "availability", "atSeconds": 90, "dayOffset": 0 },
+  { "kind": "close", "atSeconds": 120 },
+  { "kind": "open", "atSeconds": 150 },
+  { "kind": "remove", "atSeconds": 180 },
+  { "kind": "republish", "atSeconds": 210 }
+]
