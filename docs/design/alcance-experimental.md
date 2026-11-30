@@ -17,7 +17,7 @@ Partir del snapshot documentado de Inside Airbnb, su calendario y la inicializac
 | Alojamiento del PMS y recurso | `properties.id` y `property_resources.resource_key`. Conservar también el UUID de recurso para verificar su tarifa. |
 | Destinos habilitados | `channels.code` igual a `ota-a` u `ota-b`, con `is_enabled=true`. Usar el ID del canal del entorno. |
 | Propiedad A y anuncio B | La estrategia obtiene el ID al publicar y lo comunica mediante el resultado del comando en el PMS. `publications.external_property_id` conserva el ID principal de la operación exitosa vigente. |
-| Unidad y plan de A | La estrategia conserva los `ExternalMapping` obtenidos al publicar, asociados al mismo `resource_key`. E1 y E2 los recuperan de sus respectivos registros JSONL. |
+| Unidad y plan de A | La estrategia conserva los `ExternalMapping` obtenidos al publicar, asociados al mismo `resource_key`. Cada estrategia los recupera de su registro JSONL. |
 
 La preparación fija la muestra, la ventana y los perfiles con valores de los catálogos efectivos. El arranque del escenario de publicación usa OTA vacías y un PMS con la muestra disponible. Para comparar cambios posteriores puede usarse como línea base la proyección ya verificada que produjo la misma estrategia. El reset restaura en conjunto el PMS, los simuladores y el estado de la estrategia. [Diseño de identidades](integrations-core-y-ciclo-de-publicacion.md#ciclo-de-publicación-e-identidades).
 
@@ -27,7 +27,7 @@ La preparación fija la muestra, la ventana y los perfiles con valores de los ca
 | --- | --- |
 | E1, batch centralizado | Descubre el estado confirmado del PMS mediante barrido periódico de la muestra. |
 | [E2, orquestación HTTP](../../apps/main-worker/worker-orchestration/README.md) | Recibe una solicitud HTTP posterior al commit del cambio fuente. Un orquestador lee el PMS y coordina dos servicios HTTP especializados, uno por simulador. |
-| E3, eventos | Se activa con una notificación posterior al commit y la procesa mediante RabbitMQ. |
+| [E3, eventos](../../apps/main-worker/event-driven/README.md) | Acepta la activación posterior al commit y lee una instantánea común. RabbitMQ distribuye el trabajo a dos consumidores independientes, con confirmaciones, reintentos acotados y colas de descarte. |
 
 La pérdida del disparo inicial entre el commit y la entrega a la estrategia queda fuera de la primera campaña. Los resultados cubren fallos posteriores a la activación, incluida la comunicación con las OTA. El protocolo deja fuera Transactional Outbox y CDC. Las variantes reactivas pueden correlacionar el trabajo con el alojamiento, la mutación confirmada o el `operationId` del PMS. Cada estrategia define sus contratos internos.
 

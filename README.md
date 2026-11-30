@@ -39,7 +39,7 @@ Se compararán tres implementaciones con coordinación y estado de sincronizaci�
 | --- | --- |
 | Procesamiento batch centralizado | Un proceso programado consulta la base SQL fuente compartida con el PMS y sincroniza los alojamientos por lotes directamente con los destinos externos. |
 | [Orquestación síncrona mediante HTTP](./apps/main-worker/worker-orchestration/README.md) | Un orquestador recibe pedidos posteriores al commit, lee el PMS y coordina mediante HTTP síncrono dos servicios independientes. Cada servicio prepara, aplica y verifica las operaciones contra su OTA. |
-| Arquitectura orientada a eventos | Componentes consumidores procesan trabajo mediante mensajes y eventos. La distribución de responsabilidades, confirmaciones y resultados se definirá antes de implementarla. |
+| [Arquitectura orientada a eventos](./apps/main-worker/event-driven/README.md) | Un Main Worker acepta activaciones posteriores al commit y publica una instantánea por destino en RabbitMQ. Dos consumidores independientes ejecutan y verifican las operaciones contra sus respectivas OTA. |
 
 `apps/main-worker/` agrupará las tres arquitecturas y el proyecto dependencia `integrations-core`. Esta organización no implica un ejecutable único ni un proceso común: cada arquitectura mantiene sus propios límites de ejecución.
 
@@ -61,7 +61,7 @@ Compartir la base fuente no significa compartir una conexión en memoria, creden
 
 El instrumento experimental aplica las mutaciones sobre una copia restaurable. Batch descubre el estado confirmado mediante barrido periódico, y las variantes HTTP y eventos se activan después del commit. La frontera de fallos y la semántica de lectura se fijan en el [alcance experimental](./docs/design/alcance-experimental.md).
 
-En el antecedente laboral se utiliza SQS. En el laboratorio se prevé RabbitMQ para la mensajería; no se afirmará que reproduce todos los detalles de funcionamiento de SQS.
+En el antecedente laboral se utiliza SQS. En el laboratorio, E3 usa RabbitMQ como mediador asíncrono.
 
 ## Dataset experimental
 
@@ -175,7 +175,7 @@ distributed-sync-lab/
 │   ├── main-worker/
 │   │   ├── batch/
 │   │   ├── worker-orchestration/
-│   │   ├── events/
+│   │   ├── event-driven/
 │   │   └── integrations-core/
 │   ├── ota-a-simulator/
 │   ├── ota-b-simulator/

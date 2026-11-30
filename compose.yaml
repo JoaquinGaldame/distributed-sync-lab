@@ -1,3 +1,9 @@
+x-event-driven-broker: &event-driven-broker
+  RabbitMq__Uri: "${E3_RABBITMQ_URI:-amqp://events:events@event-driven-rabbitmq:5672/}"
+  RabbitMq__QueuePrefix: "${E3_QUEUE_PREFIX:-sync.e3}"
+  RabbitMq__DeliveryLimit: "${E3_DELIVERY_LIMIT:-4}"
+  RabbitMq__RetryDelaySeconds: "${E3_RETRY_DELAY_SECONDS:-2}"
+
 services:
 
   postgres:
@@ -161,6 +167,91 @@ services:
         bind:
           create_host_path: false
 
+  event-driven-rabbitmq:
+    profiles: [event-driven]
+    image: rabbitmq:4.1-alpine
+    hostname: event-driven-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: events
+      RABBITMQ_DEFAULT_PASS: events
+    volumes:
+      - event-driven-rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  event-driven:
+    profiles: [event-driven]
+    build:
+      context: .
+      dockerfile: apps/main-worker/event-driven/MainWorker/Dockerfile
+    environment:
+      <<: *event-driven-broker
+      ASPNETCORE_HTTP_PORTS: 8080
+      ConnectionStrings__PmsDb: "${E3_PMS_DB:-Host=postgres;Port=5432;Database=rental_management;Username=rental_management_user;Password=${PMS_DB_PASSWORD:-rental_management_password}}"
+      Events__JournalPath: /app/state/main.jsonl
+    ports:
+      - "127.0.0.1:${E3_PORT:-5190}:8080"
+    volumes:
+      - type: bind
+        source: "${E3_MAIN_SETTINGS_FILE:-./tmp/event-driven/main.json}"
+        target: /app/appsettings.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - event-driven-main-state:/app/state
+    depends_on:
+      postgres:
+        condition: service_healthy
+      event-driven-rabbitmq:
+        condition: service_healthy
+
+  event-driven-ota-a:
+    profiles: [event-driven]
+    build:
+      context: .
+      dockerfile: apps/main-worker/event-driven/OtaAService/Dockerfile
+    environment:
+      <<: *event-driven-broker
+      Destination__PmsBaseUrl: "${E3_PMS_URL:-http://academic-pms:8080}"
+      Destination__SimulatorUrl: "${E3_OTA_A_URL:-http://ota-a-simulator:8080}"
+      Destination__JournalPath: /app/state/ota-a.jsonl
+    volumes:
+      - type: bind
+        source: "${E3_OTA_A_SETTINGS_FILE:-./tmp/event-driven/ota-a.json}"
+        target: /app/appsettings.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - event-driven-ota-a-state:/app/state
+    depends_on:
+      event-driven-rabbitmq:
+        condition: service_healthy
+
+  event-driven-ota-b:
+    profiles: [event-driven]
+    build:
+      context: .
+      dockerfile: apps/main-worker/event-driven/OtaBService/Dockerfile
+    environment:
+      <<: *event-driven-broker
+      Destination__PmsBaseUrl: "${E3_PMS_URL:-http://academic-pms:8080}"
+      Destination__SimulatorUrl: "${E3_OTA_B_URL:-http://ota-b-simulator:8080}"
+      Destination__JournalPath: /app/state/ota-b.jsonl
+    volumes:
+      - type: bind
+        source: "${E3_OTA_B_SETTINGS_FILE:-./tmp/event-driven/ota-b.json}"
+        target: /app/appsettings.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - event-driven-ota-b-state:/app/state
+    depends_on:
+      event-driven-rabbitmq:
+        condition: service_healthy
+
   lab-console:
     profiles: [console]
     build: ./apps/lab-console
@@ -175,3 +266,7 @@ volumes:
   postgres-data:
   batch-state:
   orchestration-state:
+  event-driven-rabbitmq-data:
+  event-driven-main-state:
+  event-driven-ota-a-state:
+  event-driven-ota-b-state:

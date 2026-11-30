@@ -15,6 +15,9 @@ apps/main-worker/batch/appsettings*.json
 !apps/main-worker/worker-orchestration/
 !apps/main-worker/worker-orchestration/**
 apps/main-worker/worker-orchestration/**/appsettings*.json
+!apps/main-worker/event-driven/
+!apps/main-worker/event-driven/**
+apps/main-worker/event-driven/**/appsettings*.json
 **/bin/
 **/obj/
 **/.env*

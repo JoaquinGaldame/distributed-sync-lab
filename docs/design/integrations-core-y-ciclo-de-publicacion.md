@@ -72,4 +72,6 @@ La biblioteca entrega solicitudes HTTP declarativas, IDs pendientes, errores de 
 
 En [E2](../../apps/main-worker/worker-orchestration/README.md), el Main Worker lee una instantánea conjunta, coordina por HTTP y conserva el progreso y el historial en su JSONL. OTA A Service y OTA B Service reciben los datos por canal y usan los adaptadores de la biblioteca para ejecutar y verificar las operaciones contra sus respectivos simuladores. El orquestador conserva los resultados por destino y reanuda las activaciones pendientes a pedido.
 
+En [E3](../../apps/main-worker/event-driven/README.md), el Main Worker conserva la instantánea y el despacho confirmado por destino. Cada consumidor usa su adaptador, verifica la vigencia del comando mediante la API del PMS y conserva en su JSONL las identidades, los intentos y el resultado antes de confirmar el mensaje. Los dos destinos pueden avanzar de forma independiente.
+
 El [README de la biblioteca](../../apps/main-worker/integrations-core/README.md) define el uso, el manejo de IDs por etapas y los casos de validación para conectar las estrategias.
