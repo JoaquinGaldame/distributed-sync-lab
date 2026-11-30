@@ -1,6 +1,6 @@
 # API Academic PMS: endpoints y pruebas
 
-Academic PMS es la fuente de verdad interna del laboratorio. Guarda propiedades, incrementa su versión cuando cambia el estado, registra una instantánea de cada versión en `property_changes` y define en qué canales debe estar publicada cada propiedad.
+Academic PMS es la fuente de verdad interna del laboratorio. Incrementa la versión de la ficha cuando cambia y guarda una instantánea en `property_changes`. El campo `properties.price` pertenece a esa ficha. El precio por noche se consulta en `pms_rates` y la disponibilidad observada en `calendar_days`. Ambas lecturas operativas se usan en el [alcance experimental](../../design/alcance-experimental.md).
 
 Esta guía usa `http://localhost:5080`. Iniciá PostgreSQL y la API como indica [la guía de importación](importacion-inside-airbnb.md). En Postman, seleccioná **Body → raw → JSON** para `POST /properties` y `PUT /properties/{id}`.
 
@@ -149,7 +149,7 @@ GET /changes?after=<nextAfter anterior>&limit=2
 
 Continuá hasta recibir `items: []` y `hasMore: false`. `after` debe ser mayor o igual a `0`; `limit` debe estar entre `1` y `100` (por defecto, `50`). Leer un evento **no confirma** que una OTA esté sincronizada: el futuro Worker conservará su avance después del procesamiento.
 
-> El cursor actual se basa en `sequence`. Antes de usarlo como mecanismo confiable bajo escrituras simultáneas, hay que resolver el posible desfase entre el orden de asignación de secuencias y el orden de confirmación de transacciones.
+> El cursor se basa en `sequence`. Una transacción con secuencia mayor puede confirmar primero y hacer que el consumidor omita la menor al avanzar `after`. `/changes` registra cambios de ficha. La campaña de calendario utiliza la [activación experimental](../../design/alcance-experimental.md#frontera-experimental) aprobada.
 
 ## Canales de publicación
 
@@ -199,7 +199,7 @@ Content-Type: application/json
 
 ```json
 {
-  "externalPropertyId": "OTA-A-847291",
+  "externalPropertyId": "847291",
   "published": true
 }
 ```

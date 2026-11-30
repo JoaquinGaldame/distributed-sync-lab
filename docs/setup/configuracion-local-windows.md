@@ -88,8 +88,12 @@ El script de inicialización crea estas bases del laboratorio:
 | Base | Usuario | Uso |
 | --- | --- | --- |
 | `rental_management` | `rental_management_user` | Fuente compartida por Academic PMS y el futuro Main Worker. |
-| `ota_replace_service_db` | `ota_replace_service_user` | Destino independiente del servicio OTA Replace. |
-| `ota_replace_simulator_db` | `ota_replace_simulator_user` | Destino independiente del simulador OTA Replace. |
+| `ota_a_simulator_db` | `ota_a_simulator_user` | Destino OTA A. |
+| `ota_b_simulator_db` | `ota_b_simulator_user` | Destino OTA B. |
+| `ota_replace_service_db` | `ota_replace_service_user` | Base histórica del prototipo OTA Replace. |
+| `ota_replace_simulator_db` | `ota_replace_simulator_user` | Base histórica del simulador OTA Replace. |
+
+Los esquemas y catálogos se aplican según las guías de [OTA A](../apps/ota-a-simulator/guide.md) y [OTA B](../apps/ota-b-simulator/README.md).
 
 Las contraseñas de desarrollo local están declaradas en `infrastructure\compose\postgres\init-databases.sql`. No reutilices estas credenciales en ambientes reales.
 
@@ -180,8 +184,8 @@ dotnet ef migrations list --project apps\academic-pms\AcademicPms.csproj --start
 Actualmente deben aparecer:
 
 ```text
-20260927060537_InitialPms
-20260928200414_ExpandPropertyForInsideAirbnb
+20261121224757_InitialPms
+20261129215206_ExpandAcademicPmsV2
 ```
 
 La forma recomendada de aplicar todas las migraciones pendientes, en su orden correcto, es:
@@ -195,8 +199,8 @@ Entity Framework registra cada migración aplicada en la tabla `__EFMigrationsHi
 Si necesitás aplicarlas una por una con fines de aprendizaje, usá este orden:
 
 ```cmd
-dotnet ef database update 20260927060537_InitialPms --project apps\academic-pms\AcademicPms.csproj --startup-project apps\academic-pms\AcademicPms.csproj
-dotnet ef database update 20260928200414_ExpandPropertyForInsideAirbnb --project apps\academic-pms\AcademicPms.csproj --startup-project apps\academic-pms\AcademicPms.csproj
+dotnet ef database update 20261121224757_InitialPms --project apps\academic-pms\AcademicPms.csproj --startup-project apps\academic-pms\AcademicPms.csproj
+dotnet ef database update 20261129215206_ExpandAcademicPmsV2 --project apps\academic-pms\AcademicPms.csproj --startup-project apps\academic-pms\AcademicPms.csproj
 ```
 
 No es necesario ejecutar esos dos comandos si ya usaste `database update` sin indicar una migración.
@@ -206,7 +210,7 @@ No es necesario ejecutar esos dos comandos si ya usaste `database update` sin in
 Consultá el historial dentro de PostgreSQL:
 
 ```cmd
-docker compose exec postgres psql -U postgres -d rental_management -c "SELECT migration_id, product_version FROM \"__EFMigrationsHistory\" ORDER BY migration_id;"
+docker compose exec postgres psql -U postgres -d rental_management -c "TABLE \"__EFMigrationsHistory\";"
 ```
 
 Listá las tablas creadas:
@@ -215,7 +219,7 @@ Listá las tablas creadas:
 docker compose exec postgres psql -U postgres -d rental_management -c "\dt"
 ```
 
-Entre las tablas deben aparecer `properties`, `property_changes` y `__EFMigrationsHistory`.
+El historial debe mostrar ambas migraciones. Entre las tablas deben aparecer `properties`, `property_changes`, `calendar_days`, `property_resources` y `pms_rates`.
 
 ## 8. Ejecutar Academic PMS
 
@@ -262,4 +266,4 @@ docker compose exec postgres psql -U postgres -d rental_management -c "\dt"
 dotnet run --project apps\academic-pms\AcademicPms.csproj --urls http://localhost:5080
 ```
 
-Después de completar estos pasos, PostgreSQL queda activo, las tres bases existen y el esquema de Academic PMS está aplicado en `rental_management`.
+Después de completar estos pasos, PostgreSQL queda activo y el esquema de Academic PMS está aplicado en `rental_management`. Para la campaña de calendario, usá el procedimiento de [validación en una copia aislada](../design/alcance-experimental.md#validación-manual).

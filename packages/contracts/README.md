@@ -1,12 +1,12 @@
 # Contratos de comunicación
 
-Este directorio contiene los contratos independientes del lenguaje que intercambiarán las aplicaciones del laboratorio. Los esquemas usan JSON Schema Draft 2020-12 y describen la estructura existente sin agregar restricciones que no estaban definidas.
+Este directorio conserva esquemas de comunicación independientes del lenguaje. Los esquemas v1 usan JSON Schema Draft 2020-12.
 
-Cada aplicación debe implementar localmente los tipos que necesite y comprobar su correspondencia con estos esquemas. En particular, los tipos C# se crearán dentro de cada aplicación cuando esta participe en el intercambio. No existe una biblioteca .NET compartida de contratos.
+La primera campaña reutiliza los contratos HTTP de OTA A y OTA B y los modelos compatibles de `integrations-core`. Cada estrategia define sus mensajes propios cuando corresponda. La semántica compartida está en el [alcance experimental](../../docs/design/alcance-experimental.md).
 
-## Versión 1
+## Versión 1 legada
 
-Los esquemas vigentes están en [`schemas/v1`](./schemas/v1/) y sus ejemplos válidos en [`examples/v1`](./examples/v1/). La versión forma parte de la ruta de la especificación y no agrega campos a los mensajes.
+`PropertyChangedEvent` y `SyncPropertyCommand` v1 quedan como referencia histórica para esta campaña. El primero trata cambios de ficha. El segundo usa destinos prototipo y un estado de nombre y precio de ficha. Los esquemas se preservan en [`schemas/v1`](./schemas/v1/) y sus ejemplos en [`examples/v1`](./examples/v1/). La versión forma parte de la ruta de la especificación.
 
 Una modificación incompatible debe publicarse en un nuevo directorio de versión y conservar las versiones anteriores mientras tengan consumidores. Las implementaciones deben declarar qué versión utilizan.
 

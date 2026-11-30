@@ -59,19 +59,17 @@ El Academic PMS y los componentes del Worker que preparan datos consultarán **l
 
 Compartir la base fuente no significa compartir una conexión en memoria, credenciales idénticas ni el estado de sincronización. Cada proceso tendrá su propia conexión y configuración. El acceso del Worker a las tablas de negocio será de lectura; sus intentos, resultados, posiciones de consumo y otros estados de ejecución se conservarán en persistencia propia de cada arquitectura, sin modificar el estado fuente para registrar resultados externos.
 
-Para las variantes que reaccionan a cambios, el PMS registra el cambio y emite el pedido correspondiente. Batch consulta periódicamente la base fuente. La emisión efectiva de mensajes y su contrato deberán verificarse y completarse durante el desarrollo; no se consideran implementados sólo por aparecer en este diseño.
-
-Al diseñar la lectura se definirá si un pedido sincroniza el estado actual o una versión concreta. Las consultas necesarias para construir un payload deberán observar datos coherentes; no se supondrá que recibir un evento garantiza por sí solo leer su versión histórica desde SQL.
+El instrumento experimental aplica las mutaciones sobre una copia restaurable. Batch descubre el estado confirmado mediante barrido periódico, y las variantes HTTP y eventos se activan después del commit. La frontera de fallos y la semántica de lectura se fijan en el [alcance experimental](./docs/design/alcance-experimental.md).
 
 En el antecedente laboral se utiliza SQS. En el laboratorio se prevé RabbitMQ para la mensajería; no se afirmará que reproduce todos los detalles de funcionamiento de SQS.
 
 ## Dataset experimental
 
-La entrada experimental proviene de **Inside Airbnb**. El Academic PMS, desarrollado en .NET 10, ya importó **27.890 propiedades** de un snapshot del dataset.
+La entrada experimental proviene de **Inside Airbnb**. El importador del Academic PMS conserva **27.890 propiedades** del snapshot seleccionado.
 
 Inside Airbnb aporta registros de alojamientos para construir el estado inicial y las cargas experimentales. No representa el contrato de una API de Airbnb ni constituye un simulador de esa plataforma.
 
-Los datos se transforman a un modelo interno reducido con los atributos necesarios para estudiar la sincronización. La disponibilidad de cada atributo deberá comprobarse al delimitar las operaciones externas. Los calendarios, identificadores externos u otros datos que no provengan del archivo se generarán de forma controlada y se documentarán por separado.
+El PMS importa el calendario observado y prepara recursos y tarifas sintéticos con procedencia registrada. La campaña selecciona alojamientos con cobertura completa de precio y disponibilidad en la ventana del escenario.
 
 ### Procedencia y reproducibilidad
 
@@ -88,10 +86,7 @@ La generación de IDs, marcas temporales y otros valores variables se controlar�
 
 ## Destinos externos simulados
 
-Se prevén dos destinos independientes: **OTA Externa A** y **OTA Externa B**. Ambas serán utilizadas por las tres estrategias con los mismos contratos y configuraciones experimentales.
-
-* **OTA A y OTA B:** destinos ficticios desarrollados para el laboratorio, con contratos, operaciones y documentación propios. Se podrán consultar fuentes públicas citables como referencia de necesidades reales, sin reproducir especificaciones privadas ni presentar los destinos como réplicas oficiales.
-* Ambas cubrirán necesidades comparables, por ejemplo datos del alojamiento, disponibilidad y precios, mediante contratos y reglas diferentes. Como propuesta a evaluar, A podría actualizar precios y disponibilidad juntos por intervalos, mientras B los actualizaría mediante operaciones separadas por día. Estas diferencias deberán justificarse por los escenarios que permiten estudiar.
+[OTA A](./docs/apps/ota-a-simulator/guide.md) y [OTA B](./docs/apps/ota-b-simulator/README.md) son simuladores independientes con APIs y bases propias. A admite precio e inventario juntos en una escritura de días. B separa precio y disponibilidad en dos escrituras de intervalos. Las tres estrategias usarán los mismos contratos externos y la misma configuración experimental.
 
 No se utilizará documentación privada de Airbnb para construir ni publicar estos destinos. OTA B no se presentará como una reproducción de Airbnb. Los nombres neutrales no sustituyen la documentación de las fuentes utilizadas ni autorizan la divulgación de información privada.
 
@@ -156,11 +151,11 @@ Durante las ejecuciones experimentales oficiales se congelarán las versiones re
 
 Las especificaciones de entrada y de comunicación comunes al entorno se documentarán mediante esquemas JSON y ejemplos en [`packages/contracts`](./packages/contracts/README.md), cuando corresponda al formato elegido. Los contratos XML u otros formatos externos tendrán su propia especificación.
 
-Los tipos y builders de los contratos de integración comunes a las tres arquitecturas se implementarán en `apps/main-worker/integrations-core/`, coherentes con las especificaciones publicables de OTA A y B. Los mensajes y estados internos específicos de una arquitectura se mantendrán dentro de ella.
+La campaña reutiliza los contratos HTTP actuales y los modelos compatibles de `apps/main-worker/integrations-core/`. Los dos esquemas v1 de `packages/contracts` quedan como referencia histórica. Los mensajes y estados internos se definen en su estrategia.
 
 ### Proyecto dependencia: integrations-core
 
-`integrations-core` será un único proyecto biblioteca desarrollado para el laboratorio. Contendrá:
+`integrations-core` es una biblioteca del laboratorio. Contiene los siguientes elementos:
 
 * acceso de lectura a las tablas SQL fuente y consultas necesarias para preparar datos;
 * tipos de contratos y objetos de integración de OTA A y B;
@@ -210,21 +205,11 @@ Cada carpeta de estrategia podrá contener uno o varios proyectos. El número y 
 
 ### Construido
 
-* Academic PMS en .NET 10 con 27.890 propiedades importadas de Inside Airbnb.
-* `ota-replace-simulator` en .NET 10: recibe un estado completo, lo guarda por `externalId` en `ota_replace_simulator_db` y permite consultarlo.
+* Academic PMS en .NET 10 con importadores de propiedades y calendario de Inside Airbnb.
+* Simuladores OTA A y OTA B, bases independientes y consola del laboratorio.
+* Lecturas y adaptadores existentes en `integrations-core`, pendientes de validación y cierre para la campaña.
 
-El simulador existente es un prototipo técnico genérico. Su contrato no constituye todavía la integración definitiva de OTA A o B. Se decidirá qué partes conservar una vez seleccionada la operación externa; no se considera ya convertido ni renombrado. Las carpetas de la estructura prevista tampoco se consideran creadas por estar documentadas aquí.
-
-### Secuencia de desarrollo
-
-1. Delimitar una necesidad de sincronización comparable y diseñar contratos y comportamiento observable propios para OTA A y B, usando referencias públicas cuando aporten fundamento.
-2. Comprobar las tablas y campos de la base SQL compartida con el PMS y especificar los datos adicionales y correspondencias de IDs necesarios.
-3. Definir e implementar en `integrations-core` los tipos, consultas y builders necesarios para la primera operación.
-4. Especificar la entrada, componentes, comunicaciones y criterio de finalización de cada arquitectura aislada.
-5. Construir los destinos externos e implementar las arquitecturas incrementalmente, utilizando la misma versión de `integrations-core` y verificando primero el recorrido completo de una operación.
-6. Implementar el Experiment Runner, la instrumentación y el restablecimiento de estados.
-7. Definir e introducir fallos controlados y verificar su aplicación.
-8. Preparar las ejecuciones en Minikube, ejecutar los experimentos y analizar resultados y limitaciones.
+La [especificación canónica de la etapa 1](./docs/design/alcance-experimental.md) fija los precios y la disponibilidad que se sincronizarán y el criterio de evaluación. Incluye el procedimiento manual para validar la línea base antes de continuar con `integrations-core`.
 
 ## Uso académico
 

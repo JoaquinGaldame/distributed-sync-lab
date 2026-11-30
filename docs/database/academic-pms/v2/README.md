@@ -4,7 +4,7 @@
 
 Este documento describe la expansión del modelo propio de Academic PMS. El PMS administra alojamientos y sus procesos internos, y conserva la administración interna de canales y publicaciones. Esa administración es parte del negocio del PMS: permite decidir en qué destinos se gestiona cada alojamiento y conservar sus identificadores externos. El PMS no copia las reglas particulares de cada destino; la semántica técnica de sus operaciones pertenece al adaptador correspondiente.
 
-El código del `PmsDbContext` y las entidades ya representan esta expansión. La migración EF Core v2 todavía debe generarse, revisarse y ser aplicada por la persona responsable de la base. El snapshot versionado sigue representando v1 hasta que se genere esa migración. Por lo tanto, la documentación no presenta un SQL v2 aplicado ni afirma que la base actual contenga las tablas nuevas.
+El `PmsDbContext`, el snapshot de EF Core y la migración versionada [`20261129215206_ExpandAcademicPmsV2`](../../../../apps/academic-pms/Infrastructure/Migrations/20261129215206_ExpandAcademicPmsV2.cs) representan esta expansión. La aplicación es explícita por base y se verifica consultando `__EFMigrationsHistory` según la [guía local](../../../setup/configuracion-local-windows.md#73-verificar-las-migraciones).
 
 ## Vocabulario y responsabilidad
 
@@ -57,7 +57,7 @@ El resultado informa la población importada, los pendientes iniciales y finales
 
 `channels` y `publications` continúan activas: se conservan sus tablas, filas y operaciones CRUD. La expansión v2 debe ampliar lo necesario para el ciclo de publicación sin retirar esos contratos. Las reglas que describen cómo una OTA ejecuta una operación se mantienen en su adaptador; el PMS registra la intención y el resultado de negocio.
 
-`properties`, `property_changes` y `calendar_days` conservan su estructura física v1 en esta etapa para evitar reconstruir o duplicar millones de filas. Las tablas nuevas se agregan mediante una migración. La revisión de la migración deberá confirmar expresamente que no elimina ni vuelve a crear las tablas base.
+La migración agrega las tablas v2 y preserva `properties`, `property_changes` y `calendar_days`. La [campaña de calendario](../../../design/alcance-experimental.md) usa una copia aislada para sus mutaciones sintéticas.
 
 ## Nuevas tablas representadas por el modelo
 

@@ -2,6 +2,8 @@
 
 ## Propósito experimental
 
+El [alcance experimental de la primera campaña](alcance-experimental.md) fija el calendario, las publicaciones iniciales y el criterio de convergencia. Este documento conserva las matrices técnicas de proyección y el diseño del ciclo de publicación.
+
 La biblioteca comparte la selección de datos, las reglas de proyección y los criterios de verificación para las estrategias batch, orquestación HTTP y eventos. Cada estrategia usa la misma versión de la biblioteca y la misma configuración del escenario. Así se pueden atribuir las diferencias del experimento a la forma de coordinar el trabajo, observar fallos y recuperar operaciones.
 
 ## Modelo fuente de Academic PMS
@@ -58,12 +60,14 @@ Cerrar y abrir operan sobre el estado general de publicación. Los calendarios m
 
 Cada clave de correspondencia contiene la propiedad, el canal, el tipo de recurso y su clave estable en el PMS. OTA A genera IDs numéricos para propiedad, unidad y plan. OTA B genera un UUID para el anuncio. La biblioteca utiliza la referencia principal de `publications.external_property_id` y acepta correspondencias adicionales aportadas por quien llama. Las respuestas de creación devuelven `data.id`, que la biblioteca convierte en una correspondencia tipada. Los códigos de correlación que se envían en A son claves controladas por el cliente y tienen un propósito distinto del ID remoto.
 
-El diseño de persistencia acordado sitúa las correspondencias junto a las publicaciones del PMS. El esquema vigente aún admite solo el ID principal. Antes de conectar los workers se requiere aprobar y aplicar por separado el almacenamiento de referencias secundarias y la actualización condicionada por la secuencia vigente. En el servicio PMS actual una respuesta tardía puede asignar `ExternalPropertyId` antes de comprobar la secuencia. La futura integración deberá conservar los resultados antiguos en el historial y proteger la identidad vigente. Tras confirmar un retiro físico, las correspondencias activas deben dejar de usarse antes de intentar publicar de nuevo.
+Para la campaña de calendario, el PMS conserva el ID principal y el fixture aporta los IDs de unidad y plan de OTA A. Las correspondencias se verifican antes de comenzar. La persistencia de referencias secundarias para el ciclo dinámico queda fuera de la campaña.
+
+En el ciclo dinámico, una respuesta tardía puede asignar `ExternalPropertyId` antes de que el servicio compruebe la secuencia vigente. Integrar ese ciclo requeriría proteger la identidad vigente, conservar los resultados anteriores en el historial e invalidar las correspondencias activas tras verificar un retiro físico.
 
 El diseño relacional de esa ampliación debe conservar la relación por propiedad y canal. Cada identidad activa debe ser única en el ámbito que defina el destino, considerando el tipo de recurso y el padre si el identificador está limitado a una jerarquía. Cuando una republicación genera otro ID, la identidad anterior queda en el historial y la nueva pasa a ser la vigente. La intención del PMS, la última observación confirmada y el progreso de la estrategia se mantienen como conceptos distintos. Una entrega que agote el tiempo de espera puede haber surtido efecto y se registra como resultado desconocido hasta reconciliarla.
 
 ## Responsabilidad de las estrategias
 
-La biblioteca entrega solicitudes HTTP declarativas, IDs pendientes, errores de preparación, requisitos de verificación y estado esperado. La estrategia lee o recibe su trabajo, consulta la fuente, ejecuta la entrega y registra intentos, tiempos, reintentos y resultados por dimensión. También controla los cursores, la recuperación, la coherencia entre órdenes de publicación y la actualización del PMS. La secuencia de contenido de `property_changes`, la secuencia operativa y la secuencia por publicación se usan según su finalidad.
+La biblioteca entrega solicitudes HTTP declarativas, IDs pendientes, errores de preparación, requisitos de verificación y estado esperado. La estrategia lee o recibe su trabajo, consulta la fuente, ejecuta la entrega y registra intentos, tiempos, reintentos y resultados por dimensión. En la campaña, su acceso al PMS es de solo lectura y la interacción con las OTA se realiza por HTTP. Los cursores y la recuperación pertenecen a cada estrategia.
 
 El [README de la biblioteca](../../apps/main-worker/integrations-core/README.md) define el uso, el manejo de IDs por etapas y los casos de validación para conectar las estrategias.
