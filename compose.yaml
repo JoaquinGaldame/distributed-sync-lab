@@ -99,6 +99,68 @@ services:
       postgres:
         condition: service_healthy
 
+  worker-orchestration:
+    profiles: [worker-orchestration]
+    build:
+      context: .
+      dockerfile: apps/main-worker/worker-orchestration/MainWorker/Dockerfile
+    environment:
+      ASPNETCORE_HTTP_PORTS: 8080
+      ConnectionStrings__PmsDb: "${E2_PMS_DB:-Host=postgres;Port=5432;Database=rental_management;Username=rental_management_user;Password=${PMS_DB_PASSWORD:-rental_management_password}}"
+      Orchestration__PmsBaseUrl: "${E2_PMS_URL:-http://academic-pms:8080}"
+      Orchestration__OtaAServiceUrl: "http://worker-orchestration-ota-a:8080"
+      Orchestration__OtaBServiceUrl: "http://worker-orchestration-ota-b:8080"
+      Orchestration__JournalPath: "/app/state/${E2_JOURNAL_FILE:-orchestration.jsonl}"
+    ports:
+      - "127.0.0.1:${E2_PORT:-5180}:8080"
+    volumes:
+      - type: bind
+        source: "${E2_MAIN_SETTINGS_FILE:-./tmp/worker-orchestration/main.json}"
+        target: /app/appsettings.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - orchestration-state:/app/state
+    depends_on:
+      postgres:
+        condition: service_healthy
+      worker-orchestration-ota-a:
+        condition: service_started
+      worker-orchestration-ota-b:
+        condition: service_started
+
+  worker-orchestration-ota-a:
+    profiles: [worker-orchestration]
+    build:
+      context: .
+      dockerfile: apps/main-worker/worker-orchestration/OtaAService/Dockerfile
+    environment:
+      ASPNETCORE_HTTP_PORTS: 8080
+      Destination__SimulatorUrl: "${E2_OTA_A_URL:-http://ota-a-simulator:8080}"
+    volumes:
+      - type: bind
+        source: "${E2_OTA_A_SETTINGS_FILE:-./tmp/worker-orchestration/ota-a.json}"
+        target: /app/appsettings.json
+        read_only: true
+        bind:
+          create_host_path: false
+
+  worker-orchestration-ota-b:
+    profiles: [worker-orchestration]
+    build:
+      context: .
+      dockerfile: apps/main-worker/worker-orchestration/OtaBService/Dockerfile
+    environment:
+      ASPNETCORE_HTTP_PORTS: 8080
+      Destination__SimulatorUrl: "${E2_OTA_B_URL:-http://ota-b-simulator:8080}"
+    volumes:
+      - type: bind
+        source: "${E2_OTA_B_SETTINGS_FILE:-./tmp/worker-orchestration/ota-b.json}"
+        target: /app/appsettings.json
+        read_only: true
+        bind:
+          create_host_path: false
+
   lab-console:
     profiles: [console]
     build: ./apps/lab-console
@@ -112,3 +174,4 @@ services:
 volumes:
   postgres-data:
   batch-state:
+  orchestration-state:

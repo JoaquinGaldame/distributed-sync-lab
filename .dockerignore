@@ -12,6 +12,9 @@
 !apps/main-worker/batch/
 !apps/main-worker/batch/**
 apps/main-worker/batch/appsettings*.json
+!apps/main-worker/worker-orchestration/
+!apps/main-worker/worker-orchestration/**
+apps/main-worker/worker-orchestration/**/appsettings*.json
 **/bin/
 **/obj/
 **/.env*

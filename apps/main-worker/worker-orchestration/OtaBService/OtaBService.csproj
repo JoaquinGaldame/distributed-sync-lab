@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>Orchestration.OtaBService</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../integrations-core/IntegrationsCore.csproj" />
+    <Compile Include="../Shared/*.cs" Link="%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

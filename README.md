@@ -38,7 +38,7 @@ Se compararán tres implementaciones con coordinación y estado de sincronizaci�
 | Estrategia | Organización experimental |
 | --- | --- |
 | Procesamiento batch centralizado | Un proceso programado consulta la base SQL fuente compartida con el PMS y sincroniza los alojamientos por lotes directamente con los destinos externos. |
-| Orquestación síncrona mediante HTTP | Un Worker recibe pedidos y coordina llamadas HTTP. Integra directamente los destinos simples y utiliza servicios especializados cuando la integración definida lo requiera. |
+| [Orquestación síncrona mediante HTTP](./apps/main-worker/worker-orchestration/README.md) | Un orquestador recibe pedidos posteriores al commit, lee el PMS y coordina mediante HTTP síncrono dos servicios independientes. Cada servicio prepara, aplica y verifica las operaciones contra su OTA. |
 | Arquitectura orientada a eventos | Componentes consumidores procesan trabajo mediante mensajes y eventos. La distribución de responsabilidades, confirmaciones y resultados se definirá antes de implementarla. |
 
 `apps/main-worker/` agrupará las tres arquitecturas y el proyecto dependencia `integrations-core`. Esta organización no implica un ejecutable único ni un proceso común: cada arquitectura mantiene sus propios límites de ejecución.
@@ -174,7 +174,7 @@ distributed-sync-lab/
 │   ├── academic-pms/
 │   ├── main-worker/
 │   │   ├── batch/
-│   │   ├── orchestration/
+│   │   ├── worker-orchestration/
 │   │   ├── events/
 │   │   └── integrations-core/
 │   ├── ota-a-simulator/
