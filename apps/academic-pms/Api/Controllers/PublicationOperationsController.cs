@@ -41,7 +41,10 @@ public sealed class PublicationOperationsController(
         if (!PropertyRequestValidator.ValidId(propertyId) || channelId <= 0)
             return BadRequest("PropertyId o ChannelId inválidos.");
 
-        var result = await service.RequestAsync(propertyId, channelId, request.Operation, ct);
+        if (request.IfUnrequested && request.Operation != "Publish")
+            return BadRequest("IfUnrequested solo corresponde a Publish.");
+
+        var result = await service.RequestAsync(propertyId, channelId, request.Operation, ct, request.IfUnrequested);
         if (result is null)
             return NotFound("La propiedad o el canal no existen.");
 

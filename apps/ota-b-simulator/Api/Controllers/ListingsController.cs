@@ -20,9 +20,12 @@ public sealed class ListingsController(ListingService service) : ControllerBase
         Ok(ApiResponse<ListingDetailResponse>.Success(await service.GetAsync(listingId, ct), "Anuncio obtenido correctamente."));
 
     [HttpPost]
-    public async Task<ActionResult<ApiResponse<ListingResponse>>> Create(ListingRequest request, CancellationToken ct)
+    public async Task<ActionResult<ApiResponse<ListingResponse>>> Create(ListingRequest request, CancellationToken ct,
+        [FromHeader(Name = "Idempotency-Key")] Guid? idempotencyKey = null)
     {
-        var response = await service.CreateAsync(request, ct);
+        if (idempotencyKey == Guid.Empty)
+            return BadRequest("Idempotency-Key debe ser un UUID no vacío.");
+        var response = await service.CreateAsync(request, ct, idempotencyKey);
         return CreatedAtAction(nameof(Get), new { listingId = response.Id }, ApiResponse<ListingResponse>.Success(response, "Anuncio creado correctamente."));
     }
 

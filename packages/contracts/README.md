@@ -2,7 +2,7 @@
 
 Este directorio conserva esquemas de comunicación independientes del lenguaje. Los esquemas v1 usan JSON Schema Draft 2020-12.
 
-La primera campaña reutiliza los contratos HTTP de OTA A y OTA B y los modelos compatibles de `integrations-core`. Cada estrategia define sus mensajes propios cuando corresponda. La semántica compartida está en el [alcance experimental](../../docs/design/alcance-experimental.md).
+El laboratorio reutiliza los contratos HTTP de operaciones del PMS y los de OTA A y OTA B para publicación, contenido, calendario y ciclo de vida. Cada estrategia define sus mensajes internos. [Semántica compartida](../../docs/design/alcance-experimental.md)
 
 ## Versión 1 legada
 

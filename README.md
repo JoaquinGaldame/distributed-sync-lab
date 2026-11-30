@@ -69,7 +69,7 @@ La entrada experimental proviene de **Inside Airbnb**. El importador del Academi
 
 Inside Airbnb aporta registros de alojamientos para construir el estado inicial y las cargas experimentales. No representa el contrato de una API de Airbnb ni constituye un simulador de esa plataforma.
 
-El PMS importa el calendario observado y prepara recursos y tarifas sintéticos con procedencia registrada. La campaña selecciona alojamientos con cobertura completa de precio y disponibilidad en la ventana del escenario.
+El PMS importa el calendario observado y prepara recursos y tarifas sintéticos con procedencia registrada. Los simuladores comienzan con sus propios catálogos y sin alojamientos importados. Las estrategias publican la muestra, conservan las correspondencias y sincronizan contenido, precio, disponibilidad y ciclo de publicación. Los escenarios de calendario seleccionan alojamientos con cobertura completa en la ventana configurada.
 
 ### Procedencia y reproducibilidad
 
@@ -207,9 +207,10 @@ Cada carpeta de estrategia podrá contener uno o varios proyectos. El número y 
 
 * Academic PMS en .NET 10 con importadores de propiedades y calendario de Inside Airbnb.
 * Simuladores OTA A y OTA B, bases independientes y consola del laboratorio.
-* Lecturas y adaptadores existentes en `integrations-core`, pendientes de validación y cierre para la campaña.
+* Lecturas, proyecciones y verificadores de ambas OTA en `integrations-core`.
+* [E1 Batch centralizado](./apps/main-worker/batch/README.md) con alta masiva, reconciliación de contenido y calendario, ciclo de publicación y recuperación mediante JSONL.
 
-La [especificación canónica de la etapa 1](./docs/design/alcance-experimental.md) fija los precios y la disponibilidad que se sincronizarán y el criterio de evaluación. Incluye el procedimiento manual para validar la línea base antes de continuar con `integrations-core`.
+La [especificación canónica](./docs/design/alcance-experimental.md) fija las operaciones, los criterios de evaluación y el procedimiento manual desde OTA vacías.
 
 ## Uso académico
 

@@ -100,19 +100,35 @@ public sealed class PmsReader(NpgsqlDataSource dataSource)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var command = new NpgsqlCommand("""
-            SELECT property_id, channel_id, sequence, operation, status, observed_state, external_property_id
+            SELECT property_id, channel_id, sequence, operation, status, observed_state, external_property_id, operation_id
             FROM public.publication_operations WHERE operation_id = @operation
             """, connection);
         command.Parameters.AddWithValue("operation", operationId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))
             return Missing<PmsPublicationCommand>("publication_operation_not_found", "operationId");
-        if (!Enum.TryParse<PublicationIntent>(reader.GetString(3), out var intent) || !Enum.IsDefined(intent))
-            return new(null, new("unsupported_operation", "operation", "El comando PMS no tiene una intención reconocida."));
-
-        return new(new PmsPublicationCommand(new(reader.GetString(0), reader.GetInt64(1)), operationId,
-            reader.GetInt64(2), intent, reader.GetString(4), NullableString(reader, 5), NullableString(reader, 6)), null);
+        return new(ReadCommand(reader), null);
     }
+
+    public async Task<PmsPublicationCommand?> ReadLatestPublicationCommandAsync(
+        PublicationKey publication, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand("""
+            SELECT property_id, channel_id, sequence, operation, status, observed_state, external_property_id, operation_id
+            FROM public.publication_operations
+            WHERE property_id = @property AND channel_id = @channel
+            ORDER BY sequence DESC LIMIT 1
+            """, connection);
+        command.Parameters.AddWithValue("property", publication.PropertyId);
+        command.Parameters.AddWithValue("channel", publication.ChannelId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken) ? ReadCommand(reader) : null;
+    }
+
+    private static PmsPublicationCommand ReadCommand(NpgsqlDataReader reader) =>
+        new(new(reader.GetString(0), reader.GetInt64(1)), reader.GetGuid(7), reader.GetInt64(2),
+            Enum.Parse<PublicationIntent>(reader.GetString(3)), reader.GetString(4), NullableString(reader, 5), NullableString(reader, 6));
 
     private static async Task<PmsContent?> ReadContent(
         NpgsqlConnection connection, NpgsqlTransaction transaction, string propertyId,

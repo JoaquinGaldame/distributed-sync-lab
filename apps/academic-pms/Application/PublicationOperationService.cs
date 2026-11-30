@@ -37,7 +37,8 @@ public sealed class PublicationOperationService(PmsDbContext db)
         string propertyId,
         long channelId,
         string operation,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool ifUnrequested = false)
     {
         if (!PublishedByOperation.TryGetValue(operation, out var published))
             throw new ArgumentException("Operation debe ser Publish, Close, Open o Remove.", nameof(operation));
@@ -63,9 +64,15 @@ public sealed class PublicationOperationService(PmsDbContext db)
             .FromSqlInterpolated($"SELECT * FROM publications WHERE property_id = {propertyId} AND channel_id = {channelId} FOR UPDATE")
             .SingleAsync(ct);
 
-        var sequence = (await db.PublicationOperations
+        var latest = await db.PublicationOperations
             .Where(x => x.PropertyId == propertyId && x.ChannelId == channelId)
-            .MaxAsync(x => (long?)x.Sequence, ct) ?? 0) + 1;
+            .OrderByDescending(x => x.Sequence)
+            .FirstOrDefaultAsync(ct);
+        if (ifUnrequested && latest is not null)
+        {
+            await tx.CommitAsync(ct);
+            return new(latest, publication);
+        }
 
         publication.Published = published;
         publication.UpdatedAt = now;
@@ -75,7 +82,7 @@ public sealed class PublicationOperationService(PmsDbContext db)
             PropertyId = propertyId,
             ChannelId = channelId,
             OperationId = Guid.NewGuid(),
-            Sequence = sequence,
+            Sequence = (latest?.Sequence ?? 0) + 1,
             Operation = operation,
             Status = "Requested",
             RequestedAt = now
@@ -177,16 +184,19 @@ public sealed class PublicationOperationService(PmsDbContext db)
         operation.ResultMessage = resultMessage;
         operation.CompletedAt = DateTime.UtcNow;
 
-        if (externalPropertyId is not null)
-        {
-            publication.ExternalPropertyId = externalPropertyId;
-            publication.UpdatedAt = operation.CompletedAt.Value;
-        }
-
         var latestSequence = await db.PublicationOperations
             .Where(x => x.PropertyId == propertyId && x.ChannelId == channelId)
             .MaxAsync(x => x.Sequence, ct);
         var isCurrent = operation.Sequence == latestSequence;
+
+        if (isCurrent && status == "Succeeded")
+        {
+            if (operation.Operation == "Remove")
+                publication.ExternalPropertyId = null;
+            else if (externalPropertyId is not null)
+                publication.ExternalPropertyId = externalPropertyId;
+            publication.UpdatedAt = operation.CompletedAt.Value;
+        }
 
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);

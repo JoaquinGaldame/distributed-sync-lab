@@ -1,5 +1,6 @@
 using System.Data;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using OtaBSimulator.Api.Mappers;
 using OtaBSimulator.Api.Models.Common;
 using OtaBSimulator.Api.Models.Listings;
@@ -20,13 +21,30 @@ public sealed class ListingService(OtaBDbContext db, ResourceGuard guard, Catalo
         return new(items.Select(ListingMapper.ToResponse).ToArray(), page, pageSize, total);
     }
 
-    public async Task<ListingResponse> CreateAsync(ListingRequest request, CancellationToken ct)
+    public async Task<ListingResponse> CreateAsync(ListingRequest request, CancellationToken ct, Guid? idempotencyKey = null)
     {
+        if (idempotencyKey is Guid key && await BaseQuery().SingleOrDefaultAsync(x => x.Id == key, ct) is { } existing)
+            return ListingMapper.ToResponse(existing);
+
         var refs = await ValidateAsync(request, ct);
         var entity = new Listing();
+        if (idempotencyKey.HasValue)
+            entity.Id = idempotencyKey.Value;
         ListingMapper.Apply(request, entity, refs.Category, refs.Primary, refs.Secondary, refs.Status);
         db.Listings.Add(entity);
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException error) when (idempotencyKey.HasValue &&
+            error.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            db.Entry(entity).State = EntityState.Detached;
+            var replay = await BaseQuery().SingleOrDefaultAsync(x => x.Id == entity.Id, ct);
+            if (replay is null)
+                throw;
+            return ListingMapper.ToResponse(replay);
+        }
         return ListingMapper.ToResponse(await BaseQuery().SingleAsync(x => x.Id == entity.Id, ct));
     }
 

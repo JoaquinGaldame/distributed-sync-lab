@@ -266,4 +266,4 @@ docker compose exec postgres psql -U postgres -d rental_management -c "\dt"
 dotnet run --project apps\academic-pms\AcademicPms.csproj --urls http://localhost:5080
 ```
 
-Después de completar estos pasos, PostgreSQL queda activo y el esquema de Academic PMS está aplicado en `rental_management`. Para la campaña de calendario, usá el procedimiento de [validación en una copia aislada](../design/alcance-experimental.md#validación-manual).
+Después de completar estos pasos, PostgreSQL queda activo y el esquema de Academic PMS está aplicado en `rental_management`. Para validar el alta inicial y el ciclo completo en bases aisladas, seguí la [validación manual del alcance experimental](../design/alcance-experimental.md#validación-manual).

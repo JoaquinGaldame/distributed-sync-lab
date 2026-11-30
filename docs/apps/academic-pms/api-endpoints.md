@@ -149,7 +149,7 @@ GET /changes?after=<nextAfter anterior>&limit=2
 
 Continuá hasta recibir `items: []` y `hasMore: false`. `after` debe ser mayor o igual a `0`; `limit` debe estar entre `1` y `100` (por defecto, `50`). Leer un evento **no confirma** que una OTA esté sincronizada: el futuro Worker conservará su avance después del procesamiento.
 
-> El cursor se basa en `sequence`. Una transacción con secuencia mayor puede confirmar primero y hacer que el consumidor omita la menor al avanzar `after`. `/changes` registra cambios de ficha. La campaña de calendario utiliza la [activación experimental](../../design/alcance-experimental.md#frontera-experimental) aprobada.
+> El cursor se basa en `sequence`. Una transacción con secuencia mayor puede confirmar primero y hacer que el consumidor omita la menor al avanzar `after`. `/changes` registra cambios de ficha. La [frontera experimental](../../design/alcance-experimental.md#frontera-experimental) describe la activación de cada estrategia.
 
 ## Canales de publicación
 
@@ -206,7 +206,7 @@ Content-Type: application/json
 
 Una nueva asociación devuelve `201 Created`; una existente devuelve `200 OK`. La propiedad y el canal deben existir. Dentro de un mismo canal, un `externalPropertyId` no puede pertenecer a dos propiedades diferentes.
 
-El futuro Worker deberá seleccionar únicamente asociaciones con `published: true` cuyos canales también tengan `isEnabled: true`. Las credenciales y direcciones HTTP de las OTAs no se almacenan en Academic PMS.
+Las estrategias consideran los canales habilitados. E1 puede publicar alojamientos sin asociación previa y procesa las intenciones del ciclo de vida de las asociaciones existentes. Las credenciales y direcciones HTTP de las OTA se configuran en la estrategia.
 
 ## Ciclo de operaciones de publicación
 
@@ -223,7 +223,7 @@ Content-Type: application/json
 { "operation": "Publish" }
 ```
 
-El adaptador comunica después el resultado final conocido usando el `operationId` que devolvió el `POST`. Una publicación exitosa puede incluir el ID externo que generó el canal; queda guardado tanto en el registro de operación como en `publications.external_property_id`.
+El solicitante puede enviar `ifUnrequested: true` con `Publish` para el alta inicial. Si ya existe un comando para esa pareja, el PMS devuelve el último sin crear otro ni cambiar el estado deseado. El adaptador comunica el resultado conocido mediante el `operationId`. Un resultado exitoso vigente persiste el ID externo y un retiro exitoso vigente lo limpia. Los resultados de comandos superados quedan en el historial.
 
 ```http
 PUT http://localhost:5080/properties/1312225894362522385/publications/1/operations/00000000-0000-0000-0000-000000000000/result
@@ -234,7 +234,7 @@ Content-Type: application/json
 {
   "status": "Succeeded",
   "observedState": "Published",
-  "externalPropertyId": "OTA-A-847291",
+  "externalPropertyId": "847291",
   "resultCode": null,
   "resultMessage": "Publicación confirmada por el adaptador"
 }

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using IntegrationsCore.Contracts;
@@ -109,7 +110,7 @@ public sealed class OtaAAdapter(string channelCode)
     public ProjectionPlan PrepareCalendar(PmsSnapshot source, OtaAProfile profile, IReadOnlyList<ExternalMapping> mappings,
         bool prices = true, bool availability = true)
     {
-        if (CheckCalendarSource(source, channelCode) is { } issue)
+        if (CheckSource(source, channelCode) is { } issue)
             return ProjectionPlan.Rejected(issue);
         var issues = new List<IntegrationIssue>();
         var ids = Resolve(source, mappings, issues);
@@ -162,6 +163,11 @@ public sealed class OtaAAdapter(string channelCode)
                     ExpectedValue.From("data.rate_plan_id", ids.Plan)], "data.days", expectedRows, dimension));
         }
     }
+
+    public static bool IsUnconfiguredCalendar(RemoteRequest request, HttpStatusCode? status, JsonElement response) =>
+        request.Path == "/availability/list" && status == HttpStatusCode.Conflict &&
+        WireValue.TryGet(response, "error.code", out var code) && code.ValueKind == JsonValueKind.String &&
+        code.GetString() == "availability_not_configured";
 
     public ProjectionPlan PrepareLifecycle(PmsPublication publication, IReadOnlyList<ExternalMapping> mappings,
         PublicationIntent intent, JsonElement observed = default)

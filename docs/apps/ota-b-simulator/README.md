@@ -73,6 +73,10 @@ Host=localhost;Port=5433;Database=ota_b_simulator_db;Username=ota_b_simulator_us
 Puede reemplazarse mediante `ConnectionStrings__OtaBDb`. Los ejemplos de todos los
 recursos principales están en `apps/ota-b-simulator/OtaBSimulator.http`.
 
+## Alta recuperable
+
+`POST /listings` admite el encabezado opcional `Idempotency-Key` con un UUID no vacío. Cuando se usa, el anuncio toma ese UUID. Repetir el alta con la misma clave devuelve el anuncio existente. Para verificar un resultado ambiguo, consultar `GET /listings/{listingId}` con ese UUID. El retiro físico elimina el registro y su deduplicación. Las solicitudes sin encabezado conservan la generación del ID por el simulador.
+
 ## Contrato de calendario
 
 Los intervalos usan `[from, until)`, admiten como máximo 730 noches expandidas y no

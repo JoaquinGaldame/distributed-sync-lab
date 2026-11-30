@@ -76,6 +76,29 @@ services:
       postgres:
         condition: service_healthy
 
+  batch:
+    profiles: [batch]
+    build:
+      context: .
+      dockerfile: apps/main-worker/batch/Dockerfile
+    environment:
+      Batch__PmsBaseUrl: "${BATCH_PMS_URL:-http://academic-pms:8080}"
+      ConnectionStrings__PmsDb: "${BATCH_PMS_DB:-Host=postgres;Port=5432;Database=rental_management;Username=rental_management_user;Password=${PMS_DB_PASSWORD:-rental_management_password}}"
+      Batch__OtaABaseUrl: "${BATCH_OTA_A_URL:-http://ota-a-simulator:8080}"
+      Batch__OtaBBaseUrl: "${BATCH_OTA_B_URL:-http://ota-b-simulator:8080}"
+      Batch__JournalPath: "/app/state/${BATCH_JOURNAL_FILE:-batch.jsonl}"
+    volumes:
+      - type: bind
+        source: "${BATCH_SETTINGS_FILE:-./tmp/batch/appsettings.json}"
+        target: /app/appsettings.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - batch-state:/app/state
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   lab-console:
     profiles: [console]
     build: ./apps/lab-console
@@ -88,3 +111,4 @@ services:
 
 volumes:
   postgres-data:
+  batch-state:

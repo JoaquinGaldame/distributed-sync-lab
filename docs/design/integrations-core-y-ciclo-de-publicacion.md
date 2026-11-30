@@ -2,7 +2,7 @@
 
 ## Propósito experimental
 
-El [alcance experimental de la primera campaña](alcance-experimental.md) fija el calendario, las publicaciones iniciales y el criterio de convergencia. Este documento conserva las matrices técnicas de proyección y el diseño del ciclo de publicación.
+El [alcance experimental](alcance-experimental.md) comprende el alta inicial en OTA vacías, contenido, calendario y ciclo de publicación. Este documento describe las proyecciones y las identidades.
 
 La biblioteca comparte la selección de datos, las reglas de proyección y los criterios de verificación para las estrategias batch, orquestación HTTP y eventos. Cada estrategia usa la misma versión de la biblioteca y la misma configuración del escenario. Así se pueden atribuir las diferencias del experimento a la forma de coordinar el trabajo, observar fallos y recuperar operaciones.
 
@@ -60,14 +60,14 @@ Cerrar y abrir operan sobre el estado general de publicación. Los calendarios m
 
 Cada clave de correspondencia contiene la propiedad, el canal, el tipo de recurso y su clave estable en el PMS. OTA A genera IDs numéricos para propiedad, unidad y plan. OTA B genera un UUID para el anuncio. La biblioteca utiliza la referencia principal de `publications.external_property_id` y acepta correspondencias adicionales aportadas por quien llama. Las respuestas de creación devuelven `data.id`, que la biblioteca convierte en una correspondencia tipada. Los códigos de correlación que se envían en A son claves controladas por el cliente y tienen un propósito distinto del ID remoto.
 
-Para la campaña de calendario, el PMS conserva el ID principal y el fixture aporta los IDs de unidad y plan de OTA A. Las correspondencias se verifican antes de comenzar. La persistencia de referencias secundarias para el ciclo dinámico queda fuera de la campaña.
+El PMS conserva la referencia principal al completar un comando vigente con éxito verificado. Los resultados de comandos superados quedan en el historial y el retiro vigente limpia la referencia principal. La estrategia persiste las referencias secundarias. E1 usa su propio JSONL y conserva los datos del retiro para reconciliar la identidad antes de una republicación.
 
-En el ciclo dinámico, una respuesta tardía puede asignar `ExternalPropertyId` antes de que el servicio compruebe la secuencia vigente. Integrar ese ciclo requeriría proteger la identidad vigente, conservar los resultados anteriores en el historial e invalidar las correspondencias activas tras verificar un retiro físico.
+OTA A permite recuperar un alta ambigua por el código externo único expuesto en las colecciones. En B, `POST /listings` admite `Idempotency-Key` como UUID para recuperar la identidad de un anuncio existente al repetir el alta. E1 guarda la clave antes del envío y consulta por UUID al recuperar.
 
-El diseño relacional de esa ampliación debe conservar la relación por propiedad y canal. Cada identidad activa debe ser única en el ámbito que defina el destino, considerando el tipo de recurso y el padre si el identificador está limitado a una jerarquía. Cuando una republicación genera otro ID, la identidad anterior queda en el historial y la nueva pasa a ser la vigente. La intención del PMS, la última observación confirmada y el progreso de la estrategia se mantienen como conceptos distintos. Una entrega que agote el tiempo de espera puede haber surtido efecto y se registra como resultado desconocido hasta reconciliarla.
+El retiro físico en B elimina el anuncio y con él la deduplicación por esa clave. La comprobación final de convergencia requiere que hayan terminado las solicitudes tardías.
 
 ## Responsabilidad de las estrategias
 
-La biblioteca entrega solicitudes HTTP declarativas, IDs pendientes, errores de preparación, requisitos de verificación y estado esperado. La estrategia lee o recibe su trabajo, consulta la fuente, ejecuta la entrega y registra intentos, tiempos, reintentos y resultados por dimensión. En la campaña, su acceso al PMS es de solo lectura y la interacción con las OTA se realiza por HTTP. Los cursores y la recuperación pertenecen a cada estrategia.
+La biblioteca entrega solicitudes HTTP declarativas, IDs pendientes, errores de preparación, requisitos de verificación y estado esperado. La estrategia consulta la fuente en modo de solo lectura, usa la API del PMS para comandos y resultados y ejecuta las solicitudes de las OTA. La persistencia de identidades secundarias, los cursores y la recuperación pertenecen a las estrategias.
 
 El [README de la biblioteca](../../apps/main-worker/integrations-core/README.md) define el uso, el manejo de IDs por etapas y los casos de validación para conectar las estrategias.

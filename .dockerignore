@@ -6,6 +6,12 @@
 !apps/ota-a-simulator/**
 !apps/ota-b-simulator/
 !apps/ota-b-simulator/**
+!apps/main-worker/
+!apps/main-worker/integrations-core/
+!apps/main-worker/integrations-core/**
+!apps/main-worker/batch/
+!apps/main-worker/batch/**
+apps/main-worker/batch/appsettings*.json
 **/bin/
 **/obj/
 **/.env*

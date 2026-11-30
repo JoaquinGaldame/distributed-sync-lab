@@ -6,7 +6,8 @@ namespace AcademicPms.Api.Models;
 public sealed record RequestPublicationOperation(
     [property: Required]
     [property: RegularExpression("^(Publish|Close|Open|Remove)$")]
-    string Operation);
+    string Operation,
+    bool IfUnrequested = false);
 
 public sealed record CompletePublicationOperation(
     [property: Required]

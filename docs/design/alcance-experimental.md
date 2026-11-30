@@ -1,12 +1,12 @@
-# Alcance experimental de la sincronización de calendarios
+# Alcance experimental de la sincronización de alojamientos
 
 ## Operación y datos fuente
 
-La campaña compara E1, E2 y E3 al sincronizar el precio nocturno y la disponibilidad binaria de alojamientos del Academic PMS hacia OTA A y OTA B. El PMS es la fuente de verdad. Cada alojamiento tiene un único recurso activo y reservable, capacidad externa de una unidad, moneda ARS y publicaciones verificadas en ambos canales antes de cada corrida.
+La campaña compara E1, E2 y E3 al publicar alojamientos del Academic PMS en OTA A y OTA B, actualizar contenido, sincronizar precios y disponibilidad, abrir, cerrar y retirar publicaciones. El PMS es la fuente de verdad. Los simuladores son independientes y comienzan con sus propios catálogos y sin alojamientos importados. Las estrategias publican la muestra desde el PMS y persisten las identidades obtenidas. El escenario de calendario conserva un recurso activo y reservable por alojamiento, capacidad externa de una unidad, moneda ARS y disponibilidad binaria.
 
-La unidad de sincronización es un alojamiento y su recurso durante una ventana fija por escenario. Se expresa con fechas civiles `YYYY-MM-DD` y el intervalo `[from, until)`. La validación inicial cubre siete noches. Para corridas oficiales se configura el tamaño de la ventana dentro de los límites de los contratos utilizados. Ambas OTA y `DateWindow` admiten 730 noches por solicitud o ventana. La lectura HTTP del calendario del PMS admite 366 por consulta.
+La unidad de sincronización es un alojamiento. El contenido y el estado de publicación se verifican por destino. El calendario se verifica por recurso, destino y dimensión en una ventana fija por escenario, con fechas civiles `YYYY-MM-DD` e intervalo `[from, until)`. La validación inicial cubre siete noches. Ambas OTA y `DateWindow` admiten 730 noches por solicitud o ventana. La lectura HTTP del calendario del PMS admite 366 por consulta.
 
-Cada noche requiere una observación en `calendar_days` y exactamente una tarifa positiva aplicable en `pms_rates`. Una tarifa general y una del recurso que coinciden se consideran ambiguas. Una fecha sin observación invalida una muestra de esta campaña y se conserva como desconocida en el modelo general. El precio de la ficha en `properties.price` pertenece al snapshot descriptivo. El contenido, las restricciones de estancia, las reservas, los mantenimientos, la conversión de moneda y el ciclo de publicación quedan fuera de la campaña. [Lecturas del PMS](../apps/academic-pms/api-endpoints.md), [reglas de proyección](integrations-core-y-ciclo-de-publicacion.md#matriz-de-calendario).
+Cada noche del escenario de calendario requiere una observación en `calendar_days` y exactamente una tarifa positiva aplicable en `pms_rates`. Una tarifa general y otra del recurso que coinciden se consideran ambiguas. El precio de `properties.price` pertenece a la ficha. La proyección de contenido cubre los campos que soportan los builders, incluidas las restricciones de estancia representables. Reservas, mantenimientos y conversión de moneda quedan fuera de la comparación. [Lecturas del PMS](../apps/academic-pms/api-endpoints.md), [matrices de proyección](integrations-core-y-ciclo-de-publicacion.md).
 
 ## Preparación y correspondencias
 
@@ -16,10 +16,10 @@ Partir del snapshot documentado de Inside Airbnb, su calendario y la inicializac
 | --- | --- |
 | Alojamiento del PMS y recurso | `properties.id` y `property_resources.resource_key`. Conservar también el UUID de recurso para verificar su tarifa. |
 | Destinos habilitados | `channels.code` igual a `ota-a` u `ota-b`, con `is_enabled=true`. Usar el ID del canal del entorno. |
-| Propiedad A y anuncio B | `publications` por `(property_id, channel_id)`, con `published=true`. El campo `external_property_id` guarda un entero positivo de A o el UUID del anuncio B. Confirmar propiedad `active` en A y anuncio `LIVE` en B. |
-| Unidad y plan de A | Fixture experimental con `ExternalMapping` para `ReservableResource` y `PricingConfiguration`, asociados al mismo `resource_key`. Verificar la jerarquía propiedad → unidad → plan y que unidad y plan estén activos. |
+| Propiedad A y anuncio B | La estrategia obtiene el ID al publicar y lo comunica mediante el resultado del comando en el PMS. `publications.external_property_id` conserva el ID principal de la operación exitosa vigente. |
+| Unidad y plan de A | La estrategia conserva los `ExternalMapping` obtenidos al publicar, asociados al mismo `resource_key`. E1 los recupera de su registro JSONL. |
 
-La preparación registra los IDs devueltos por las altas o confirma los de recursos ya existentes. Los códigos externos de correlación de A son distintos de sus IDs generados. Verificar la moneda de ambos recursos externos, escribir el calendario inicial mediante las APIs y comprobarlo por lectura. El fixture y las publicaciones permanecen fijos durante la corrida. Si una restauración recrea recursos con IDs distintos, regenerar sus correspondencias antes de usar el escenario. [Diseño de identidades](integrations-core-y-ciclo-de-publicacion.md#ciclo-de-publicación-e-identidades).
+La preparación fija la muestra, la ventana y los perfiles con valores de los catálogos efectivos. El arranque del escenario de publicación usa OTA vacías y un PMS con la muestra disponible. Para comparar cambios posteriores puede usarse como línea base la proyección ya verificada que produjo la misma estrategia. El reset restaura en conjunto el PMS, los simuladores y el estado de la estrategia. [Diseño de identidades](integrations-core-y-ciclo-de-publicacion.md#ciclo-de-publicación-e-identidades).
 
 ## Frontera experimental
 
@@ -29,9 +29,9 @@ La preparación registra los IDs devueltos por las altas o confirma los de recur
 | E2, orquestación HTTP | Recibe una solicitud HTTP posterior al commit del cambio fuente. |
 | E3, eventos | Se activa con una notificación posterior al commit y la procesa mediante RabbitMQ. |
 
-La pérdida del disparo inicial entre el commit y la entrega a la estrategia queda fuera de la primera campaña. Los resultados cubren fallos posteriores a la activación, incluida la comunicación con las OTA. El protocolo de la campaña deja fuera Transactional Outbox y CDC. Las variantes reactivas pueden correlacionar el trabajo con el alojamiento y la mutación confirmada, con la ventana fijada en la configuración. Cada estrategia define sus contratos internos.
+La pérdida del disparo inicial entre el commit y la entrega a la estrategia queda fuera de la primera campaña. Los resultados cubren fallos posteriores a la activación, incluida la comunicación con las OTA. El protocolo deja fuera Transactional Outbox y CDC. Las variantes reactivas pueden correlacionar el trabajo con el alojamiento, la mutación confirmada o el `operationId` del PMS. Cada estrategia define sus contratos internos.
 
-El instrumento experimental es responsable de las mutaciones y el futuro Experiment Runner asumirá esa función. Aplica valores absolutos en una sola transacción sobre una copia experimental y restaurable del PMS, valida las identidades, cobertura y filas afectadas, y registra cada cambio como sintético con identificador de corrida y mutación, valores previos y nuevos, y momento de confirmación. Los archivos originales y la procedencia importada se preservan. Las estrategias tienen acceso de solo lectura al PMS y se comunican con las OTA mediante sus APIs HTTP.
+El instrumento experimental es responsable de las mutaciones. Usa la API existente para ficha y ciclo de vida. Para calendario aplica valores absolutos en una sola transacción sobre una copia restaurable del PMS, valida las filas afectadas y registra cada mutación sintética con IDs de corrida y mutación, valores previos y nuevos, y momento de confirmación. Las estrategias leen las tablas fuente en modo de solo lectura, usan la API de operaciones del PMS para registrar comandos y resultados de publicación y se comunican con las OTA por HTTP.
 
 `properties.version` y `/changes` corresponden a cambios de ficha. Si una transacción confirma una secuencia menor después de que el consumidor avanzó, el cursor puede omitirla. `operational_changes` registra hechos de inicialización y su secuencia de identidad tampoco representa el orden de confirmación ni permite reconstruir calendarios históricos. La campaña sincroniza el estado confirmado disponible al leer. Una operación de lectura y proyección debe usar un mismo estado operativo coherente para ambas OTA. Los esquemas [`PropertyChangedEvent` y `SyncPropertyCommand` v1](../../packages/contracts/README.md) quedan como contratos históricos.
 
@@ -43,12 +43,12 @@ El instrumento experimental es responsable de las mutaciones y el futuro Experim
 | Disponible / cerrado | Inventario de unidad `(available_units, closed)` igual a `(1,0)` o `(0,1)`. | Estado de anuncio por fecha `OPEN` o `BLOCKED`. |
 | Escritura y lectura | `POST /availability/sync` puede escribir ambas dimensiones juntas en una transacción. Leer con `POST /availability/list`. | `PUT /listings/{id}/prices` y `PUT /listings/{id}/availability` confirman en transacciones independientes. Leer con `GET /listings/{id}/calendar`. |
 
-- **Estado inicial.** Calendario fuente y proyección equivalente confirmada en ambos destinos, para todos los IDs y noches de la muestra.
-- **Unidad de workload.** Una mutación confirmada para un alojamiento que cambia precio, disponibilidad o ambos. Una unidad lógica puede provocar más de una escritura externa.
-- **Estado deseado.** Calendario proyectado de un estado coherente y confirmado del PMS. El último estado fuente confirmado determina el oráculo final.
-- **Estado observado.** Valores leídos de cada destino, comparados por identidad, fecha, moneda y dimensión con su proyección esperada.
+- **Estado inicial.** PMS con la muestra y, para la prueba de publicación inicial, ambas OTA con catálogos y sin alojamientos. Para otras operaciones, estado alcanzado y verificado mediante la estrategia.
+- **Unidad de workload.** Un cambio confirmado de un alojamiento en ficha, calendario o ciclo de publicación. Un alta masiva agrupa varias unidades y una unidad puede provocar varias escrituras externas.
+- **Estado deseado.** Proyección del último estado fuente confirmado, incluida la intención de publicación vigente para cada canal.
+- **Estado observado.** Detalle, estado o ausencia del recurso y calendario leídos por HTTP. La comparación usa identidad, campos proyectados y, en calendario, fecha, moneda y dimensión.
 - **Éxito de una operación.** La lectura acredita los valores esperados de las dimensiones aplicables. Si una mutación posterior sustituyó la expectativa antes de poder verificarla, se registra como superada. Una respuesta HTTP exitosa, por sí sola, es insuficiente.
-- **Convergencia.** Tras la última mutación y el cese de los fallos, ambos destinos coinciden con el oráculo final en todas las noches y dimensiones dentro del plazo del escenario. La comprobación final exige que hayan terminado las entregas pendientes o tardías que puedan revertir el estado.
+- **Convergencia.** Tras el último cambio y el cese de los fallos, ambos destinos coinciden con el oráculo final en las operaciones, campos y dimensiones aplicables dentro del plazo del escenario. La comprobación final exige que hayan terminado las entregas pendientes o tardías.
 
 Un fallo parcial conserva evidencia por destino y dimensión. Si B solo aplicó el precio, la disponibilidad sigue pendiente. Un timeout o respuesta perdida deja el resultado desconocido hasta reconciliarlo por lectura. Las API pueden aceptar una escritura tardía con valores obsoletos. Cada estrategia debe tratar entregas superadas y reconciliar el estado vigente.
 
@@ -112,21 +112,17 @@ Invoke-RestMethod "$pms/channels"
 
 ### Preparar y observar la línea base
 
-Crear o verificar la jerarquía activa de A con `POST /properties`, `POST /properties/{aProperty}/units` y `POST /properties/{aProperty}/units/{aUnit}/rate-plans`. Resolver moneda, tipos, idioma y política de cancelación con `GET /catalogs/currencies`, `/catalogs/property-types`, `/catalogs/unit-types`, `/catalogs/languages` y `/catalogs/cancellation-policies`. Crear o verificar el anuncio `LIVE` de B con `POST /listings` y `GET /listings/{listingId}`. Usar ARS en ambas OTA y `totalUnits=1` en A. Cada alta devuelve `data.id`. [Cuerpos preparados para A](../../apps/main-worker/integrations-core/OtaA/OtaAAdapter.cs), [ejemplos HTTP de B](../../apps/ota-b-simulator/OtaBSimulator.http).
+Confirmar que `GET /properties` de A y `GET /listings` de B devuelven colecciones vacías. Resolver el perfil con los [catálogos de A](../apps/ota-a-simulator/guide.md) y [metadatos de B](../apps/ota-b-simulator/README.md). Configurar los IDs internos de la muestra, los perfiles, la ventana y las conexiones. Ejecutar el [barrido inicial de E1](../../apps/main-worker/batch/README.md). E1 solicita y ejecuta los comandos de alta que falten.
 
-Registrar las publicaciones con `PUT /properties/{propertyId}/publications/{channelId}`, pasando `externalPropertyId` como texto y `published` como `true`. Verificar con `GET /properties/{propertyId}/publications` y con los detalles de los recursos externos. Conservar los cuatro IDs externos y el mapping del recurso.
+Consultar `GET /properties/{propertyId}/publications` del PMS y las operaciones por canal. Confirmar `Succeeded` y ambos IDs principales vinculados. Obtener los IDs secundarios de A del registro de E1 o de las lecturas de la jerarquía externa. Guardar una lectura de la ficha y el calendario de cada destino.
 
-Para proyectar un estado, preparar tres cuerpos JSON conforme a la tabla de proyección. `a-calendar.json` contiene los tres IDs numéricos y una entrada por noche en `days`. `b-prices.json` y `b-availability.json` contienen `periods` de una noche, con `from`, `until` y `amountMinor` o `stateCode` según corresponda. El final de cada intervalo es el día siguiente. Los archivos son auxiliares locales. Usar los mismos comandos con los cuerpos de cada fase.
 
 ```powershell
-# Completar $aProperty, $aUnit, $aPlan y $listingId con los IDs verificados.
+# Usar los IDs obtenidos por la estrategia.
 $aRead = @{
   property_id = [long]$aProperty; unit_id = [long]$aUnit
   rate_plan_id = [long]$aPlan; start_date = $from; days = 7
 } | ConvertTo-Json
-Invoke-RestMethod "$a/availability/sync" -Method Post -ContentType 'application/json' -InFile a-calendar.json
-Invoke-RestMethod "$b/listings/$listingId/prices" -Method Put -ContentType 'application/json' -InFile b-prices.json
-Invoke-RestMethod "$b/listings/$listingId/availability" -Method Put -ContentType 'application/json' -InFile b-availability.json
 (Invoke-RestMethod "$a/availability/list" -Method Post -ContentType 'application/json' -Body $aRead).data.days
 (Invoke-RestMethod "$b/listings/$listingId/calendar?from=$from&until=$until").data.days
 ```
@@ -166,7 +162,6 @@ END $$;
 COMMIT;
 ```
 
-1. Releer el PMS y comprobar que el nuevo precio cubre las siete noches y que cambió únicamente el estado de la fecha elegida. Preparar los cuerpos de los tres requests a partir de ese estado.
-2. Aplicar el cambio en A. En B ejecutar solo el `PUT` de precios y releer el calendario. El precio nuevo con `OVERRIDE` y la disponibilidad anterior del día mutado son evidencia de estado parcial.
-3. Completar el `PUT` de disponibilidad de B y releer ambas OTA. La prueba pasa cuando las siete noches de ambos destinos coinciden con el PMS en las dos dimensiones.
-4. Restaurar el PMS con la misma transacción, intercambiando valores previos y nuevos en los `SET` y los `WHERE`. Releer el PMS y aplicar los cuerpos de la línea base a ambas OTA. Repetir las lecturas y comparar con el estado inicial guardado. Conservar evidencia de los IDs, ventana, valores por fase y resultados de cada verificación.
+1. Releer el PMS y ejecutar otro barrido. Confirmar que ambas OTA reflejan el precio nuevo en las siete noches y el cambio de disponibilidad en la fecha seleccionada. Con un fallo controlado en la escritura de disponibilidad de B, verificar el precio nuevo y la disponibilidad anterior antes de recuperar la segunda dimensión.
+2. Restaurar el PMS con la misma transacción, intercambiando valores previos y nuevos en `SET` y `WHERE`. Ejecutar otro barrido y comparar las lecturas externas con la línea base.
+3. Cambiar la ficha mediante la API del PMS y comprobar el detalle externo. Solicitar `Close`, `Open` y `Remove` para cada canal. Barrer y verificar cada fase antes de solicitar la siguiente. Cierre y apertura conservan los IDs. El retiro se verifica con un `404` y una referencia principal vacía en el PMS. Solicitar un nuevo `Publish` para comprobar la republicación. [Rutas del PMS](../apps/academic-pms/api-endpoints.md#ciclo-de-operaciones-de-publicación)

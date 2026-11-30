@@ -80,7 +80,7 @@ public sealed class OtaBAdapter(string channelCode)
     public ProjectionPlan PrepareCalendar(PmsSnapshot source, OtaBProfile profile, IReadOnlyList<ExternalMapping> mappings,
         bool prices = true, bool availability = true)
     {
-        if (CheckCalendarSource(source, channelCode) is { } issue)
+        if (CheckSource(source, channelCode) is { } issue)
             return ProjectionPlan.Rejected(issue);
         var issues = new List<IntegrationIssue>();
         var key = Accommodation(source.Publication.Key);

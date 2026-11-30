@@ -57,7 +57,7 @@ El resultado informa la población importada, los pendientes iniciales y finales
 
 `channels` y `publications` continúan activas: se conservan sus tablas, filas y operaciones CRUD. La expansión v2 debe ampliar lo necesario para el ciclo de publicación sin retirar esos contratos. Las reglas que describen cómo una OTA ejecuta una operación se mantienen en su adaptador; el PMS registra la intención y el resultado de negocio.
 
-La migración agrega las tablas v2 y preserva `properties`, `property_changes` y `calendar_days`. La [campaña de calendario](../../../design/alcance-experimental.md) usa una copia aislada para sus mutaciones sintéticas.
+La migración agrega las tablas v2 y preserva `properties`, `property_changes` y `calendar_days`. Las [mutaciones sintéticas de calendario](../../../design/alcance-experimental.md#mutar-observar-el-estado-parcial-y-restaurar) se aplican sobre una copia aislada.
 
 ## Nuevas tablas representadas por el modelo
 

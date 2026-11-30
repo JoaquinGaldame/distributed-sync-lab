@@ -40,17 +40,6 @@ internal static class ProjectionRules
             : new("unsupported_cardinality", "property_resources", "La muestra requiere exactamente un recurso activo y reservable.");
     }
 
-    internal static IntegrationIssue? CheckCalendarSource(PmsSnapshot source, string channelCode)
-    {
-        if (CheckSource(source, channelCode) is { } issue)
-            return issue;
-        if (source.Publication.DesiredPublished != true)
-            return new("publication_not_published", "publication", "La campaña requiere una publicación vigente en el PMS.");
-        return string.IsNullOrWhiteSpace(source.Publication.ExternalPropertyId)
-            ? new("missing_external_id", "publications.external_property_id", "Falta la referencia principal de la publicación en el PMS.")
-            : null;
-    }
-
     internal static List<IntegrationIssue> ValidateContent(PmsContent content, ScenarioProfile profile)
     {
         var issues = new List<IntegrationIssue>();
