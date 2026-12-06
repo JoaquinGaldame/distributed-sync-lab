@@ -9,6 +9,7 @@ import {
 import { useRead } from '../ui/use-read';
 import { NumberedPagination } from '../ui/numbered-pagination';
 import { PropertyPublications } from './publications';
+import { availabilityMark, CalendarDisplay } from '../ui/annual-calendar';
 
 export function PropertySearch({ initial = '', limit }: { initial?: string; limit?: string }) {
   const [search, setSearch] = useState(initial);
@@ -184,8 +185,13 @@ function PropertyCalendar({ id }: { id: string }) {
     {problem && (from || until) && <Notice title="Rango inválido" error>{problem}</Notice>}
     <Result state={state} empty={!from && !until ? 'Elegí un intervalo de hasta 366 días' : undefined} notFound="Propiedad inexistente">{read => <>
       <SourceLine read={read} />
-      <Table label="Calendario observado" rows={read.data} columns={columns} rowKey={row => row.date} />
     </>}</Result>
+    <CalendarDisplay label="Calendario observado del PMS" rows={state.kind === 'success' ? state.value.data : []}
+      columns={columns} range={{ from, until }} layers={[
+        { id: 'PMS', label: 'Observación del CSV', loaded: state.kind === 'success', mark: row => availabilityMark(row.status) },
+      ]} queryYear={range => go(href('/propiedades', { ...catalogParams(params), property: id, tab: 'calendar', ...range }))}>
+      {state.kind === 'success' && <Table label="Calendario observado" rows={state.value.data} columns={columns} rowKey={row => row.date} />}
+    </CalendarDisplay>
   </>;
 }
 

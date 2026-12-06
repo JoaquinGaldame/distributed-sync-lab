@@ -41,7 +41,7 @@ docker compose --profile console stop lab-console academic-pms ota-a-simulator o
 
 1. En **Resumen**, contrastá los conteos con `GET /experimental-scenarios/pms-v1/status` del PMS.
 2. En **Propiedades PMS**, buscá `1000043599728796614` con el snapshot preparado. Consultá calendario, tarifa, cambios operativos y procedencia utilizando los intervalos de la [guía de endpoints](../academic-pms/api-endpoints.md). Comprobá también la paginación del listado y del flujo descriptivo global.
-3. En **Sincronizaciones**, elegí un canal. Abrí el detalle de un comando registrado para inspeccionar su `operationId`, resultado y fechas. El estado deseado viene de la publicación PMS y los resultados provienen del historial del comando.
+3. Desde el menú, **Publicaciones** muestra las asociaciones de todos los alojamientos y **Sincronizaciones** muestra las solicitudes más recientes. Filtrá por nombre, ID, canal o estado y comprobá sus totales y paginación. Desde una fila podés abrir la propiedad, sus operaciones o el destino externo. El estado deseado viene de la publicación PMS y los resultados provienen del historial del comando.
 4. En **Estado en OTA**, consultá una propiedad que tenga IDs externos registrados en el PMS. Elegí unidad y plan de A y aplicá un rango. Si ambos destinos responden, sus observaciones se alinean por día. Los importes de B conservan la unidad menor y el origen de precio devueltos por el simulador.
 5. En **Observabilidad**, comprobá las sondas de cada API. El PMS expone respuesta HTTP y las OTA agregan una sonda de conexión a PostgreSQL.
 
@@ -49,11 +49,11 @@ El proxy de la consola admite únicamente las rutas de lectura que usa el fronte
 
 ## Inspección funcional de publicaciones
 
-El menú conserva el catálogo PMS y agrega **Canales** y **Publicaciones**. Al abrir una propiedad, la pestaña **Publicaciones** muestra su canal, estado deseado (`published`), ID externo y fechas. Desde cada asociación se puede navegar al historial del canal o al registro externo. La propiedad activa se conserva al navegar entre las vistas de observación. **Propiedades PMS** vuelve al catálogo general.
+El menú conserva el catálogo PMS y agrega **Canales** y **Publicaciones**. **Publicaciones** y **Sincronizaciones** abren sus listados globales al ingresar desde el menú. Al abrir una propiedad, la pestaña **Publicaciones** muestra su canal, estado deseado (`published`), ID externo y fechas. Los enlaces de una propiedad y la navegación contextual conservan el parámetro `property` y, cuando corresponde, `channel`. Las acciones **Ver todas las publicaciones** y **Ver todas las operaciones** vuelven a los listados globales.
 
-**Publicaciones** y **Sincronizaciones** incluyen un selector de propiedad. Se puede buscar directamente por ID o nombre desde cualquiera de esas pantallas, sin abrir previamente el detalle PMS. La búsqueda consulta páginas de diez propiedades y permite elegir el alojamiento cuyo estado se quiere inspeccionar. Por ejemplo, se puede buscar `1000043599728796614`, seleccionar el resultado y consultar las asociaciones u operaciones registradas en cada canal.
+Los listados globales consultan páginas de 25 registros por defecto y permiten elegir 10, 25, 50 o 100. La búsqueda, los filtros, los totales y la paginación se aplican en el servidor sobre todo el conjunto. Cada fila muestra el nombre del alojamiento y el canal. Los filtros se conservan en la URL y al cambiar un filtro se vuelve a la primera página. El selector de propiedad sigue disponible como filtro opcional, con búsquedas por nombre o ID paginadas en grupos de diez alojamientos.
 
-**Sincronizaciones** presenta cada operación con su secuencia, `operationId`, comando, estado de procesamiento (`status`), estado observado reportado (`observedState`), ID externo del resultado, código, mensaje y fechas UTC. El resumen identifica la última operación por su secuencia. Los filtros por comando, resultado, identificadores y fechas actúan sobre el historial recibido. La tabla muestra hasta 25 operaciones por página. El endpoint actual devuelve el historial completo de una pareja propiedad/canal.
+**Sincronizaciones** presenta cada operación con su secuencia, `operationId`, comando, estado de procesamiento (`status`), estado observado reportado (`observedState`), ID externo del resultado, código, mensaje y fechas UTC. Ofrece las representaciones Tabla y Cronología. El listado global ordena primero las solicitudes más recientes. En la consulta contextual, el resumen identifica la última operación de la pareja propiedad/canal por su secuencia, los filtros actúan sobre el historial recibido y la tabla muestra hasta 25 operaciones por página. El endpoint contextual conserva la devolución del historial completo de esa pareja.
 
 **Estado en OTA** permite recorrer los catálogos externos en páginas de 25 registros y abrir directamente un ID entero de OTA A o un UUID de OTA B. La búsqueda y el filtro de estado de esos catálogos se aplican solamente a la página consultada, porque los endpoints no ofrecen esos filtros en el servidor. Los detalles conservan los nombres de campos de la API junto a sus etiquetas para facilitar la comparación manual.
 
@@ -70,6 +70,8 @@ Las rutas siguientes son relativas a cada API. La consola las consulta mediante 
 | PMS | `GET /properties?page=…&limit=…&search=…` | Catálogo paginado y total de resultados. |
 | PMS | `GET /experimental-scenarios/pms-v1/status` | Preparación del conjunto importado. |
 | PMS | `GET /channels` | Canales y habilitación global. |
+| PMS | `GET /publications?page=…&limit=…` | Publicaciones globales, nombres de alojamientos y canales, filtros y totales. |
+| PMS | `GET /publication-operations?page=…&limit=…` | Operaciones globales, nombres de alojamientos y canales, filtros y totales. |
 | PMS | `GET /properties/{id}` y sus lecturas operativas existentes | Ficha, resumen operativo, recursos, tarifas, reservas, mantenimientos, calendario, cambios y procedencia. |
 | PMS | `GET /properties/{id}/publications` | Asociaciones e identificadores externos por propiedad. |
 | PMS | `GET /properties/{id}/publications/{channelId}/operations` | Comandos y resultados de la pareja propiedad/canal. |
@@ -82,19 +84,19 @@ Las rutas siguientes son relativas a cada API. La consola las consulta mediante 
 
 ### Límites de los contratos actuales
 
-El resumen muestra el total del catálogo PMS, canales registrados y habilitados, preparación del dataset y cantidad de registros en cada simulador. Para la propiedad activa muestra sus publicaciones y los conteos reales de operaciones del canal seleccionado, con acceso al historial. Los totales globales de publicaciones y operaciones PMS requieren nuevos endpoints agregados de lectura. Los listados actuales están acotados por propiedad y canal. La consola mantiene ese alcance para evitar recorrer los más de 27.000 alojamientos o consultar sus publicaciones individualmente.
+El resumen muestra el total del catálogo PMS, canales registrados y habilitados, preparación del dataset y cantidad de registros en cada simulador. Para la propiedad activa muestra sus publicaciones y los conteos reales de operaciones del canal seleccionado, con acceso al historial. Los totales globales de publicaciones y operaciones se consultan en sus respectivos listados paginados. Estas lecturas consultan directamente los registros de publicación y operación, con sus relaciones de propiedad y canal.
 
 El estado deseado proviene de `published`, el estado observado reportado proviene de `observedState` de cada operación y el estado actual del registro externo proviene de la respuesta del simulador. Cada lectura conserva su fuente y hora de consulta. Las respuestas independientes pueden corresponder a instantes distintos.
 
-### Reconstruir únicamente la consola
+### Reconstruir el PMS y la consola
 
-Con las APIs existentes levantadas, ejecutá desde la raíz del repositorio.
+Con PostgreSQL y las OTA levantadas, ejecutá desde la raíz del repositorio.
 
 ```powershell
-docker compose --profile console build lab-console
-docker compose --profile console up -d --no-deps lab-console
+docker compose --profile console build academic-pms lab-console
+docker compose --profile console up -d --no-deps academic-pms lab-console
 ```
 
-La consola usa por defecto `http://127.0.0.1:5173`. El cambio incluye la lista de rutas permitidas por su proxy Nginx, por lo que requiere reconstruir la imagen de `lab-console`.
+La consola usa por defecto `http://127.0.0.1:5173`. Esta ampliación incorpora dos endpoints del Academic PMS y las rutas permitidas por el proxy Nginx de la consola, por lo que requiere reconstruir ambas imágenes.
 
 La implementación se revisó estáticamente. La compilación y la validación funcional con las APIs quedan pendientes de ejecución manual.

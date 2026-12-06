@@ -2,9 +2,8 @@ import { query, read, record, rows, type Identifier } from './http';
 
 export type Page<T> = { items: T[]; nextAfter: Identifier | null; hasMore: boolean };
 export type PropertyItem = { id: string; name: string; neighbourhood: string | null; roomType: string | null };
-export type PropertyCatalogPage = {
-  items: PropertyItem[]; page: number; pageSize: number; totalItems: number; totalPages: number;
-};
+export type CatalogPage<T> = { items: T[]; page: number; pageSize: number; totalItems: number; totalPages: number };
+export type PropertyCatalogPage = CatalogPage<PropertyItem>;
 export type Property = PropertyItem & {
   sourceListingId: string | null; price: number; minimumNights: number | null;
   version: Identifier; updatedAt: string;
@@ -28,6 +27,12 @@ export type Operation = {
   operationId: string; sequence: Identifier; operation: string; status: string;
   observedState: string | null; externalPropertyId: string | null; resultCode: string | null;
   resultMessage: string | null; requestedAt: string; completedAt: string | null;
+};
+export type PublicationCatalogItem = Publication & {
+  propertyName: string; channelName: string; channelCode: string; channelIsEnabled: boolean;
+};
+export type OperationCatalogItem = Operation & {
+  propertyId: string; propertyName: string; channelId: Identifier; channelName: string; channelCode: string;
 };
 export type Change = {
   sequence: Identifier; sourceListingId: string | null; desiredState: Record<string, unknown>;
@@ -53,7 +58,7 @@ function page<T>(value: unknown): Page<T> {
   return { items: rows<T>(items), nextAfter, hasMore };
 }
 
-function catalogPage(value: unknown): PropertyCatalogPage {
+function catalogPage<T>(value: unknown): CatalogPage<T> {
   const { items, page, pageSize, totalItems, totalPages } = record(value);
   if (typeof page !== 'number' || !Number.isSafeInteger(page) || page < 1 ||
       typeof pageSize !== 'number' || !Number.isSafeInteger(pageSize) || pageSize < 1 ||
@@ -61,7 +66,7 @@ function catalogPage(value: unknown): PropertyCatalogPage {
       typeof totalPages !== 'number' || totalPages !== Math.ceil(totalItems / pageSize) || page > Math.max(totalPages, 1)) {
     throw new Error('El PMS no devolvió los totales del catálogo. Reiniciá la API con el código actualizado.');
   }
-  return { items: rows<PropertyItem>(items), page, pageSize, totalItems, totalPages };
+  return { items: rows<T>(items), page, pageSize, totalItems, totalPages };
 }
 
 const propertyPath = (id: string) => `/properties/${encodeURIComponent(id)}`;
@@ -69,7 +74,7 @@ const propertyPath = (id: string) => `/properties/${encodeURIComponent(id)}`;
 export const pms = {
   scenario: (signal: AbortSignal) => read('pms', '/experimental-scenarios/pms-v1/status', object<ScenarioStatus>, signal),
   properties: (search: string, page: string, limit: string, signal: AbortSignal) =>
-    read('pms', `/properties${query({ search, page, limit })}`, catalogPage, signal),
+    read('pms', `/properties${query({ search, page, limit })}`, catalogPage<PropertyItem>, signal),
   property: (id: string, signal: AbortSignal) => read('pms', propertyPath(id), object<Property>, signal),
   summary: (id: string, signal: AbortSignal) =>
     read('pms', `${propertyPath(id)}/operational-summary`, object<OperationalSummary>, signal),
@@ -84,4 +89,8 @@ export const pms = {
     read('pms', `${propertyPath(id)}/publications`, rows<Publication>, signal),
   operations: (id: string, channel: string, signal: AbortSignal) =>
     read('pms', `${propertyPath(id)}/publications/${encodeURIComponent(channel)}/operations`, rows<Operation>, signal),
+  publicationCatalog: (params: Record<string, string>, signal: AbortSignal) =>
+    read('pms', `/publications${query(params)}`, catalogPage<PublicationCatalogItem>, signal),
+  operationCatalog: (params: Record<string, string>, signal: AbortSignal) =>
+    read('pms', `/publication-operations${query(params)}`, catalogPage<OperationCatalogItem>, signal),
 };

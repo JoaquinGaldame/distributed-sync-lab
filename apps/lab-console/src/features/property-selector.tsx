@@ -4,7 +4,7 @@ import { Link, useNavigation } from '../app/navigation';
 import { Notice, RefreshContext, Result, SourceLine, Table, count } from '../ui/evidence';
 import { useRead } from '../ui/use-read';
 
-export function PropertySelector({ destination }: { destination: '/publicaciones' | '/sincronizaciones' }) {
+export function PropertySelector({ destination, optional = false }: { destination: '/publicaciones' | '/sincronizaciones'; optional?: boolean }) {
   const { params, href } = useNavigation();
   const { version } = useContext(RefreshContext);
   const [input, setInput] = useState('');
@@ -16,13 +16,14 @@ export function PropertySelector({ destination }: { destination: '/publicaciones
     if (input.trim()) setQuery({ search: input.trim(), page: 1 });
   }
   return <section className="sheet">
-    <h2>Seleccionar propiedad PMS</h2>
+    <h2>{optional ? 'Filtrar por una propiedad PMS (opcional)' : 'Seleccionar propiedad PMS'}</h2>
     <form className="filters" onSubmit={search}>
       <label>Buscar por ID o nombre<input type="search" value={input} required
         onChange={event => setInput(event.target.value)} /></label>
       <button type="submit" disabled={!input.trim()}>Buscar</button>
     </form>
-    {!params.get('property') && !query && <Notice title="Seleccioná la propiedad que publicaste">
+    {optional && <p className="muted">El listado global se muestra debajo. Podés buscar un alojamiento para abrir su consulta individual.</p>}
+    {!optional && !params.get('property') && !query && <Notice title="Seleccioná la propiedad que publicaste">
       La consulta muestra las publicaciones u operaciones de una propiedad PMS. Ingresá su ID o nombre y seleccioná el resultado.
     </Notice>}
     <Result state={state}>{read => <>

@@ -24,6 +24,8 @@ Esta guía usa `http://localhost:5080`. Iniciá PostgreSQL y la API como indica 
 | `GET` | `/changes?after=0&limit=50` | Lee cambios ordenados por `sequence`, en lotes. |
 | `GET` | `/channels` | Lista los canales configurados. |
 | `GET` | `/channels/{id}` | Consulta un canal. |
+| `GET` | `/publications` | Lista publicaciones de todos los alojamientos con filtros y paginación numerada. |
+| `GET` | `/publication-operations` | Lista operaciones de todos los alojamientos con filtros y paginación numerada. |
 | `POST` | `/channels` | Crea un canal. |
 | `PUT` | `/channels/{id}` | Actualiza el nombre y la habilitación de un canal. |
 | `GET` | `/properties/{propertyId}/publications` | Lista las publicaciones de una propiedad. |
@@ -185,6 +187,28 @@ Content-Type: application/json
   "isEnabled": false
 }
 ```
+
+## Catálogos globales de publicaciones y operaciones
+
+`GET /publications` y `GET /publication-operations` permiten descubrir registros existentes antes de seleccionar una propiedad. Ambos devuelven `items`, `page`, `pageSize`, `totalItems` y `totalPages`. Cada item incluye `propertyId`, `propertyName`, `channelId`, `channelName` y `channelCode`, además de los campos propios de la publicación u operación.
+
+| Parámetro | Alcance | Uso |
+|---|---|---|
+| `page` | Ambos | Página positiva, por defecto `1`. |
+| `limit` | Ambos | Entre `1` y `100`, por defecto `25`. |
+| `search` | Ambos | Hasta 255 caracteres. Busca por ID PMS exacto, fragmento del nombre del alojamiento, nombre o código del canal e ID externo. En operaciones también admite UUID de operación exacto, fragmentos del código y mensaje del resultado. |
+| `propertyId` | Ambos | ID PMS exacto, opcional. |
+| `channelId` | Ambos | ID positivo del canal, opcional. |
+| `published` | Publicaciones | Estado deseado, `true` o `false`. |
+| `operation` | Operaciones | `Publish`, `Open`, `Close` o `Remove`. |
+| `status` | Operaciones | `Requested`, `Succeeded`, `Failed` u `OutcomeUnknown`. |
+| `from`, `until` | Operaciones | Par opcional de fechas `YYYY-MM-DD`. Filtra solicitudes en el intervalo UTC `[from, until)`. |
+
+Las publicaciones se ordenan por `updatedAt` descendente, con desempate por propiedad y canal. Las operaciones se ordenan por `requestedAt` descendente, con desempate por su ID interno descendente. La secuencia de una operación conserva su alcance por pareja propiedad/canal.
+
+Los filtros, el conteo y la paginación se resuelven en PostgreSQL. El conteo y los items de cada respuesta comparten una transacción de lectura con aislamiento `RepeatableRead`. Cada solicitud devuelve únicamente su página y los nombres asociados mediante joins. Una página posterior a la última se ajusta a la última disponible. Con cero resultados se devuelve `page: 1`, `totalPages: 0` e `items: []`. Los filtros inválidos responden `400 Bad Request`.
+
+Estas rutas realizan lecturas del estado e historial existentes. Las rutas por propiedad y canal siguen disponibles para las consultas contextuales y las operaciones de escritura conservan sus contratos.
 
 ## Publicaciones por propiedad
 

@@ -3,29 +3,14 @@ import { pms, type Operation } from '../api/pms';
 import { Link, useNavigation } from '../app/navigation';
 import { DateFilters, type DateRange } from '../ui/dates';
 import {
-  Badge, Copy, Details, Heading, Notice, RefreshContext, Result, SourceLine, Table, display, timestamp, type Column,
+  Copy, Details, Heading, Notice, RefreshContext, Result, SourceLine, display, timestamp,
 } from '../ui/evidence';
 import { useRead } from '../ui/use-read';
 import { NumberedPagination } from '../ui/numbered-pagination';
 import { PropertySelector } from './property-selector';
-
-const statuses: Record<string, string> = {
-  Requested: 'Solicitada', Succeeded: 'Exitosa', Failed: 'Fallida', OutcomeUnknown: 'Resultado desconocido',
-};
-const commands: Record<string, string> = { Publish: 'Publicar', Open: 'Abrir', Close: 'Cerrar', Remove: 'Retirar' };
-const statusLabel = (status: string) => statuses[status] ?? status;
-const columns: Column<Operation>[] = [
-  { title: 'Solicitada (UTC)', render: row => timestamp(row.requestedAt) },
-  { title: 'Secuencia', render: row => <code>{row.sequence}</code> },
-  { title: 'Operación', render: row => commands[row.operation] ?? row.operation },
-  { title: 'ID operación', render: row => <code>{row.operationId}</code> },
-  { title: 'Estado de procesamiento', render: row => <Badge tone={row.status === 'Succeeded' ? 'good' : row.status === 'Requested' ? 'neutral' : 'attention'}>{statusLabel(row.status)} ({row.status})</Badge> },
-  { title: 'Estado observado reportado', render: row => display(row.observedState) },
-  { title: 'ID externo del resultado', render: row => display(row.externalPropertyId) },
-  { title: 'Código de resultado', render: row => display(row.resultCode) },
-  { title: 'Mensaje de resultado', render: row => display(row.resultMessage) },
-  { title: 'Finalizada (UTC)', render: row => timestamp(row.completedAt) },
-];
+import { ObservationNavigation, PublicationStateGuide } from '../ui/observation-navigation';
+import { PublicationOperationHistory, operationCommands, operationStatuses } from './publication-operation-history';
+import { GlobalPublicationOperations } from './publication-catalogs';
 
 function Operations({ id, channel }: { id: string; channel: string }) {
   const { params, href } = useNavigation();
@@ -33,6 +18,7 @@ function Operations({ id, channel }: { id: string; channel: string }) {
   const [status, setStatus] = useState('');
   const [command, setCommand] = useState('');
   const [search, setSearch] = useState('');
+  const [view, setView] = useState<'table' | 'timeline'>('table');
   const requestedPage = Number(params.get('operationPage') ?? '1');
   const [range, setRange] = useState<DateRange>({ from: '', until: '' });
   const state = useRead(JSON.stringify([id, channel]), signal => pms.operations(id, channel, signal), version);
@@ -41,11 +27,11 @@ function Operations({ id, channel }: { id: string; channel: string }) {
     <p className="muted">Orden por secuencia del canal. Los filtros se aplican al historial recibido y el intervalo a la fecha de solicitud en UTC.</p>
     <div className="filters">
       <label>Comando<select value={command} onChange={event => setCommand(event.target.value)}>
-        <option value="">Todos</option>{Object.entries(commands).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+        <option value="">Todos</option>{Object.entries(operationCommands).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
       </select></label>
       <label>Buscar ID o resultado<input type="search" value={search} onChange={event => setSearch(event.target.value)} /></label>
       <label>Resultado<select value={status} onChange={event => setStatus(event.target.value)}>
-        <option value="">Todos</option>{Object.entries(statuses).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+        <option value="">Todos</option>{Object.entries(operationStatuses).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
       </select></label>
     </div>
     <DateFilters range={range} optional apply={setRange} />
@@ -62,6 +48,7 @@ function Operations({ id, channel }: { id: string; channel: string }) {
       const page = Math.min(Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1, Math.max(pages, 1));
       const latest = read.data.reduce<Operation | null>((current, row) =>
         current === null || BigInt(row.sequence) > BigInt(current.sequence) ? row : current, null);
+      const visible = matching.slice((page - 1) * 25, page * 25);
       return <>
         <Details items={[
           ['Operaciones registradas', read.data.length], ['Resultados filtrados', matching.length],
@@ -71,8 +58,7 @@ function Operations({ id, channel }: { id: string; channel: string }) {
         ]} />
         <p className="muted">La observación pertenece al resultado de cada comando. Una operación posterior puede seguir pendiente o tener resultado desconocido.</p>
         <SourceLine read={read} />
-        <Table label="Línea temporal de publicación" rows={matching.slice((page - 1) * 25, page * 25)} rowKey={row => row.operationId} columns={columns}
-          inspect={row => ({ ...read, title: `Operación ${row.operationId}`, data: { propertyId: id, channelId: channel, ...row } })} />
+        <PublicationOperationHistory rows={visible.map(row => ({ ...row, propertyId: id, channelId: channel }))} read={read} view={view} onViewChange={setView} />
         <NumberedPagination current={page} total={pages} label="Paginación de operaciones"
           href={number => href('/sincronizaciones', { property: id, channel, operationPage: String(number) })} />
       </>;
@@ -88,8 +74,11 @@ export function Synchronizations() {
   const channels = useRead(id || null, pms.channels, version);
   const publications = useRead(id || null, signal => pms.publications(id, signal), version);
   return <>
-    <Heading title="Sincronizaciones" description="Seguí los comandos de publicación registrados para una propiedad y su destino." />
-    <PropertySelector key={id} destination="/sincronizaciones" />
+    <Heading title="Sincronizaciones" description="Consultá las operaciones registradas de todos los alojamientos o filtrá por una propiedad y un destino." />
+    <PropertySelector key={id} destination="/sincronizaciones" optional={!id} />
+    {!id && <GlobalPublicationOperations />}
+    {id && <Link className="button secondary" href={href('/sincronizaciones')}>Ver todas las operaciones</Link>}
+    {id && <><ObservationNavigation property={id} /><PublicationStateGuide /></>}
     {id && <Link href={href('/propiedades', { property: id, tab: 'publicaciones' })}>Volver a las publicaciones PMS</Link>}
     {id &&
       <Result state={channels}>{channelRead => <Result state={publications} notFound="Propiedad inexistente">{publicationRead => {

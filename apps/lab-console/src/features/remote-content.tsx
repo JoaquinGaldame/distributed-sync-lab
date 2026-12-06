@@ -1,4 +1,4 @@
-import { Details, Notice, display, timestamp } from '../ui/evidence';
+import { Notice, display, timestamp } from '../ui/evidence';
 
 const labels: Record<string, string> = {
   property: 'Propiedad', listing: 'Anuncio', unit: 'Unidad', location: 'Ubicación', contacts: 'Contactos',
@@ -44,10 +44,11 @@ function Content({ value }: { value: unknown }) {
   const entries = Object.entries(value);
   const scalarFields = entries.filter(([, entry]) => entry === null || typeof entry !== 'object');
   return <div className="remote-content">
-    {scalarFields.length > 0 && <Details items={scalarFields.map(([name, entry]): [string, string] => [
-      `${labels[name] ?? name} · ${name}`,
-      /At$/.test(name) && typeof entry === 'string' ? timestamp(entry) : display(entry),
-    ])} />}
+    {scalarFields.length > 0 && <dl className="details remote-fields">{scalarFields.map(([name, entry]) =>
+      <div key={name}>
+        <dt><span>{labels[name] ?? name}</span><code>{name}</code></dt>
+        <dd>{/At$/.test(name) && typeof entry === 'string' ? timestamp(entry) : display(entry)}</dd>
+      </div>)}</dl>}
     {entries.filter(([, entry]) => entry !== null && typeof entry === 'object').map(([name, entry]) =>
       <Field key={name} name={name} value={entry} />)}
   </div>;

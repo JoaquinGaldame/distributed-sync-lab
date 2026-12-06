@@ -1,6 +1,6 @@
-import { defineConfig, type Plugin, type ViteDevServer } from 'vite';
+import { defineConfig, type Plugin, type ProxyOptions, type ViteDevServer } from 'vite';
 
-const pmsReadRoutes = /^\/api\/pms\/(?:health|channels|changes|experimental-scenarios\/pms-v1\/status|properties(?:\/[^/?#]+(?:\/(?:operational-summary|resources|rates|reservations|maintenance-orders|calendar|operational-changes|experimental-provenance|publications(?:\/[0-9]+\/operations)?))?)?)(?:\?.*)?$/;
+const pmsReadRoutes = /^\/api\/pms\/(?:health|channels|changes|publications|publication-operations|experimental-scenarios\/pms-v1\/status|properties(?:\/[^/?#]+(?:\/(?:operational-summary|resources|rates|reservations|maintenance-orders|calendar|operational-changes|experimental-provenance|publications(?:\/[0-9]+\/operations)?))?)?)(?:\?.*)?$/;
 const offline = process.env.LAB_CONSOLE_OFFLINE === '1';
 const origin = offline ? undefined : process.env.LAB_CONSOLE_ORIGIN;
 
@@ -27,7 +27,7 @@ function localApi(): Plugin {
   };
 }
 
-const proxy = offline ? undefined : origin ? { '/api/': { target: origin } } : {
+const proxy: Record<string, string | ProxyOptions> | undefined = offline ? undefined : origin ? { '/api/': { target: origin } } : {
   '/api/pms/': {
     target: process.env.LAB_PMS_ORIGIN ?? 'http://localhost:5080',
     rewrite: (path: string) => path.slice('/api/pms'.length),

@@ -1,14 +1,16 @@
-import { useContext, useState, type ReactNode } from 'react';
+import { useContext, useId, useState, type ReactNode } from 'react';
 import { ota, validAId, validBId, type ADay, type BDay, type RemotePage, type RemoteCatalogItem } from '../api/ota';
 import { pms } from '../api/pms';
 import { Link, useNavigation, type Params } from '../app/navigation';
 import { DateFilters, dayCount, rangeError, type DateRange } from '../ui/dates';
 import {
-  Badge, Copy, Heading, InspectButton, Notice, RefreshContext, Result, SourceLine, Table, display, timestamp, type Column,
+  Badge, Copy, Details, Heading, InspectButton, Notice, RefreshContext, Result, SourceLine, Table, display, timestamp, type Column,
 } from '../ui/evidence';
 import { useRead, type ReadState } from '../ui/use-read';
 import { RemoteContent } from './remote-content';
 import { NumberedPagination } from '../ui/numbered-pagination';
+import { availabilityMark, CalendarDisplay, type CalendarLayer } from '../ui/annual-calendar';
+import { ObservationNavigation } from '../ui/observation-navigation';
 
 type View = 'ambas' | 'ota-a' | 'ota-b';
 type RemoteDates = {
@@ -68,6 +70,7 @@ function positivePage(value: string | null) {
 function RemoteProperties({ property, format, aId, bId }: { property: string; format: View; aId: string; bId: string }) {
   const { params, href, go } = useNavigation();
   const { version } = useContext(RefreshContext);
+  const sectionId = useId();
   const from = params.get('from') ?? '';
   const until = params.get('until') ?? '';
   const range = { from, until };
@@ -104,13 +107,30 @@ function RemoteProperties({ property, format, aId, bId }: { property: string; fo
         <option value="ambas">OTA A y OTA B</option><option value="ota-a">OTA A</option><option value="ota-b">OTA B</option>
       </select></label>
     </form>}
+    <div className="reading-context">
+      <strong>Lectura directa de los destinos</strong>
+      <p>El contenido y los calendarios provienen de cada OTA. Sus estados corresponden a la hora de consulta indicada en cada respuesta.</p>
+      <a href={`#${sectionId}-calendar`}>Ir a precios y disponibilidad</a>
+    </div>
     <div className="destination-grid">
       {showA && <Destination name="OTA A" id={aId} valid={aValid}>
         <Copy value={aId} />
         <Result state={aProperty} notFound="OTA A no encontró ese ID">{read => <>
+          <nav className="section-index" aria-label="Secciones de OTA A">
+            <a href={`#${sectionId}-a-content`}>Contenido</a><a href={`#${sectionId}-a-resources`}>Unidades y planes</a>
+            <a href={`#${sectionId}-calendar`}>Precios y disponibilidad</a>
+          </nav>
+          <h3 id={`${sectionId}-a-content`}>Contenido de la propiedad en OTA A</h3>
           <RemoteContent data={read.data} />
           <SourceLine read={read} /><InspectButton value={read} title="Propiedad observada en OTA A" />
           <p className="muted">Seleccioná la unidad y el plan mediante sus identificadores de OTA A para inspeccionar precios y disponibilidad.</p>
+          <h3 id={`${sectionId}-a-resources`}>Unidad y plan del calendario</h3>
+          <Details items={[
+            ['Propiedad OTA A', <code>{aId}</code>],
+            ['Unidad seleccionada', unit ? <Copy value={unit} /> : 'Pendiente de selección'],
+            ['Plan seleccionado', plan ? <Copy value={plan} /> : 'Pendiente de selección'],
+          ]} />
+          <p className="selection-instruction">Seleccioná una unidad para consultar sus planes y luego elegí el plan tarifario. El calendario usa exactamente esta combinación.</p>
           <RemotePicker label="Unidad" current={unit} state={units} page={unitPage}
             choose={id => update({ unit: id, plan: null, planPage: null })} move={page => update({ unitPage: page })} />
           <RemotePicker label="Plan tarifario" current={plan} state={plans} page={planPage}
@@ -126,13 +146,25 @@ function RemoteProperties({ property, format, aId, bId }: { property: string; fo
       {showB && <Destination name="OTA B" id={bId} valid={bValid}>
         <Copy value={bId} />
         <Result state={bProperty} notFound="OTA B no encontró ese ID">{read => <>
+          <nav className="section-index" aria-label="Secciones de OTA B">
+            <a href={`#${sectionId}-b-content`}>Contenido y condiciones</a><a href={`#${sectionId}-calendar`}>Precios y disponibilidad</a>
+          </nav>
+          <h3 id={`${sectionId}-b-content`}>Contenido del anuncio en OTA B</h3>
           <RemoteContent data={read.data} />
           <SourceLine read={read} /><InspectButton value={read} title="Anuncio observado en OTA B" />
         </>}</Result>
       </Destination>}
     </div>
-    <section className="sheet">
+    <section className="sheet" id={`${sectionId}-calendar`}>
       <h2>Calendario por destino</h2>
+      <div className="calendar-context">
+        {showA && <Details items={[
+          ['Propiedad OTA A', aId || 'Sin ID'], ['Unidad del calendario', unit || 'Sin seleccionar'], ['Plan del calendario', plan || 'Sin seleccionar'],
+        ]} />}
+        {showB && <Details items={[
+          ['Listing OTA B', bId || 'Sin ID'], ['Unidad de los precios B', 'Unidades menores de la moneda informada por OTA B'],
+        ]} />}
+      </div>
       <p className="muted">Lecturas independientes. Los importes de OTA B se muestran en unidades menores y con su origen de precio.</p>
       <DateFilters key={`${from}/${until}`} range={range} max={730} apply={update} />
       {problem && (from || until) && <Notice title="Rango inválido" error>{problem}</Notice>}
@@ -141,8 +173,8 @@ function RemoteProperties({ property, format, aId, bId }: { property: string; fo
         {showA && aProperty.kind === 'success' &&
           <CalendarStatus name="OTA A" state={aCalendar} empty="Elegí unidad y plan para consultar OTA A" />}
         {showB && bProperty.kind === 'success' && <CalendarStatus name="OTA B" state={bCalendar} />}
-        <CalendarTable reads={{ a: aCalendar, b: bCalendar }} />
       </>}
+      <CalendarTable reads={{ a: aCalendar, b: bCalendar }} range={range} showA={showA} showB={showB} queryYear={update} />
     </section>
   </>;
 }
@@ -156,10 +188,11 @@ function CalendarStatus<T>({ state, name, empty }: { state: ReadState<T>; name: 
 
 type ObservedDay = { date: string; a?: ADay; b?: BDay };
 
-function CalendarTable({ reads }: { reads: RemoteDates }) {
+function CalendarTable({ reads, range, showA, showB, queryYear }: {
+  reads: RemoteDates; range: DateRange; showA: boolean; showB: boolean; queryYear: (range: DateRange) => void;
+}) {
   const a = reads.a.kind === 'success' ? reads.a.value.data : undefined;
   const b = reads.b.kind === 'success' ? reads.b.value.data : undefined;
-  if (!a && !b) return null;
   const byDay = new Map<string, ObservedDay>();
   for (const day of a ?? []) byDay.set(day.date, { date: day.date, a: day });
   for (const day of b?.days ?? []) byDay.set(day.date, { ...byDay.get(day.date), date: day.date, b: day });
@@ -175,8 +208,15 @@ function CalendarTable({ reads }: { reads: RemoteDates }) {
     { title: 'Origen precio B', render: row => display(row.b?.priceSource) },
     { title: 'Estado B', render: row => <Badge>{row.b?.stateCode ?? 'Sin observación'}</Badge> },
   );
-  return <Table label="Calendario observado en los destinos" rows={[...byDay.values()].sort((left, right) => left.date.localeCompare(right.date))}
-    columns={columns} rowKey={row => row.date} />;
+  const rows = [...byDay.values()].sort((left, right) => left.date.localeCompare(right.date));
+  const layers: CalendarLayer<ObservedDay>[] = [];
+  if (showA) layers.push({ id: 'A', label: 'OTA A', loaded: reads.a.kind === 'success',
+    mark: row => row.a ? availabilityMark(row.a.status) : undefined });
+  if (showB) layers.push({ id: 'B', label: 'OTA B', loaded: reads.b.kind === 'success',
+    mark: row => row.b ? availabilityMark(row.b.stateCode) : undefined });
+  return <CalendarDisplay label="Calendario de los destinos" rows={rows} columns={columns} range={range} layers={layers} queryYear={queryYear}>
+    <Table label="Calendario observado en los destinos" rows={rows} columns={columns} rowKey={row => row.date} />
+  </CalendarDisplay>;
 }
 
 export function OtaState() {
@@ -190,6 +230,7 @@ export function OtaState() {
   const publications = useRead(id || null, signal => pms.publications(id, signal), version);
   return <>
     <Heading title="Estado en OTA" description="Inspeccioná los catálogos de los simuladores o seguí los identificadores externos registrados en PMS." />
+    {id && <ObservationNavigation property={id} />}
     {!id ? <>
       <Link href={href('/propiedades')}>Buscar una propiedad PMS y seguir sus identificadores externos</Link>
       <OtaCatalog key={requested ?? 'ota-a'} />
@@ -231,6 +272,7 @@ function OtaCatalog() {
   ];
   return <section className="sheet">
     <h2>Catálogos externos</h2>
+    <p className="selection-instruction">Elegí el destino y abrí un identificador externo de la tabla para inspeccionar su contenido y calendario.</p>
     <div className="filters">
       <label>Destino<select value={service} onChange={event => go(href('/ota', { target: event.target.value }))}>
         <option value="ota-a">OTA A</option><option value="ota-b">OTA B</option>

@@ -82,7 +82,7 @@ export function App() {
             <Link className="brand" href="/"><span className="brand-mark" aria-hidden="true">↔</span><span>Consola del<br />laboratorio</span></Link>
             <nav aria-label="Navegación principal">
               {routes.map(({ path: item, title }) => {
-                const useProperty = active && ['/', '/canales', '/publicaciones', '/sincronizaciones', '/ota'].includes(item);
+                const useProperty = active && ['/', '/canales', '/ota'].includes(item);
                 return <Link key={item} href={target(item, useProperty ? { property: active } : {})}
                   aria-current={item === path ? 'page' : undefined}>{title}</Link>;
               })}
