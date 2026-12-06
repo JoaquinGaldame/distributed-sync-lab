@@ -8,6 +8,7 @@ import {
 } from '../ui/evidence';
 import { useRead } from '../ui/use-read';
 import { NumberedPagination } from '../ui/numbered-pagination';
+import { PropertyPublications } from './publications';
 
 export function PropertySearch({ initial = '', limit }: { initial?: string; limit?: string }) {
   const [search, setSearch] = useState(initial);
@@ -73,7 +74,7 @@ function PropertyList() {
 }
 
 const sections = [
-  ['ficha', 'Ficha'], ['resources', 'Recursos'], ['rates', 'Tarifas'], ['reservations', 'Reservas'],
+  ['ficha', 'Ficha'], ['publicaciones', 'Publicaciones'], ['resources', 'Recursos'], ['rates', 'Tarifas'], ['reservations', 'Reservas'],
   ['maintenance-orders', 'Mantenimientos'], ['calendar', 'Calendario'], ['operational-changes', 'Cambios operativos'],
   ['experimental-provenance', 'Procedencia'],
 ] as const;
@@ -115,6 +116,7 @@ function PropertyFacts({ id }: { id: string }) {
           ['ID del dataset', read.data.sourceListingId ? <Copy value={read.data.sourceListingId} /> : 'Sin registrar'],
           ['Nombre', read.data.name], ['Barrio', display(read.data.neighbourhood)], ['Tipo', display(read.data.roomType)],
           ['Precio en la ficha', display(read.data.price)], ['Noches mínimas', display(read.data.minimumNights)],
+          ['Latitud', display(read.data.latitude)], ['Longitud', display(read.data.longitude)],
           ['Actualizado', timestamp(read.data.updatedAt)],
         ]} />
         <SourceLine read={read} /><InspectButton value={read} title="Estado descriptivo" />
@@ -221,12 +223,14 @@ export function Properties() {
   return <>
     <Link href={href('/propiedades', catalogParams(params))}>Volver al listado</Link>
     <Heading title="Propiedad PMS">
+      <Link href={href('/sincronizaciones', { property: id })}>Historial de operaciones</Link>
+      <Link href={href('/ota', { property: id })}>Inspeccionar OTA A y OTA B</Link>
       <Link href={href('/propiedades', { tab: 'cambios-descriptivos' })}>Cambios descriptivos globales</Link>
     </Heading>
     <nav className="tabs" aria-label="Datos de la propiedad">{sections.map(([key, name]) =>
       <Link key={key} href={href('/propiedades', { ...catalogParams(params), property: id, tab: key === 'ficha' ? null : key })}
         aria-current={section === key ? 'page' : undefined}>{name}</Link>)}</nav>
-    {section === 'ficha' ? <PropertyFacts id={id} /> :
+    {section === 'ficha' ? <PropertyFacts id={id} /> : section === 'publicaciones' ? <PropertyPublications key={id} id={id} /> :
       <section className="sheet"><h2>{title}</h2>
         {section === 'calendar' ? <PropertyCalendar id={id} /> : <PropertyRows id={id} section={section} title={title} />}
       </section>}

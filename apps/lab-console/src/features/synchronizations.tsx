@@ -6,6 +6,8 @@ import {
   Badge, Copy, Details, Heading, Notice, RefreshContext, Result, SourceLine, Table, display, timestamp, type Column,
 } from '../ui/evidence';
 import { useRead } from '../ui/use-read';
+import { NumberedPagination } from '../ui/numbered-pagination';
+import { PropertySelector } from './property-selector';
 
 const statuses: Record<string, string> = {
   Requested: 'Solicitada', Succeeded: 'Exitosa', Failed: 'Fallida', OutcomeUnknown: 'Resultado desconocido',
@@ -17,15 +19,21 @@ const columns: Column<Operation>[] = [
   { title: 'Secuencia', render: row => <code>{row.sequence}</code> },
   { title: 'Operación', render: row => commands[row.operation] ?? row.operation },
   { title: 'ID operación', render: row => <code>{row.operationId}</code> },
-  { title: 'Resultado reportado', render: row => <Badge tone={row.status === 'Succeeded' ? 'good' : row.status === 'Requested' ? 'neutral' : 'attention'}>{statusLabel(row.status)}</Badge> },
-  { title: 'Estado reportado', render: row => display(row.observedState) },
+  { title: 'Estado de procesamiento', render: row => <Badge tone={row.status === 'Succeeded' ? 'good' : row.status === 'Requested' ? 'neutral' : 'attention'}>{statusLabel(row.status)} ({row.status})</Badge> },
+  { title: 'Estado observado reportado', render: row => display(row.observedState) },
+  { title: 'ID externo del resultado', render: row => display(row.externalPropertyId) },
+  { title: 'Código de resultado', render: row => display(row.resultCode) },
+  { title: 'Mensaje de resultado', render: row => display(row.resultMessage) },
   { title: 'Finalizada (UTC)', render: row => timestamp(row.completedAt) },
 ];
 
 function Operations({ id, channel }: { id: string; channel: string }) {
+  const { params, href } = useNavigation();
   const { version } = useContext(RefreshContext);
   const [status, setStatus] = useState('');
   const [command, setCommand] = useState('');
+  const [search, setSearch] = useState('');
+  const requestedPage = Number(params.get('operationPage') ?? '1');
   const [range, setRange] = useState<DateRange>({ from: '', until: '' });
   const state = useRead(JSON.stringify([id, channel]), signal => pms.operations(id, channel, signal), version);
   return <section className="sheet">
@@ -35,6 +43,7 @@ function Operations({ id, channel }: { id: string; channel: string }) {
       <label>Comando<select value={command} onChange={event => setCommand(event.target.value)}>
         <option value="">Todos</option>{Object.entries(commands).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
       </select></label>
+      <label>Buscar ID o resultado<input type="search" value={search} onChange={event => setSearch(event.target.value)} /></label>
       <label>Resultado<select value={status} onChange={event => setStatus(event.target.value)}>
         <option value="">Todos</option>{Object.entries(statuses).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
       </select></label>
@@ -44,12 +53,28 @@ function Operations({ id, channel }: { id: string; channel: string }) {
       const matching = read.data.filter(row => {
         const requested = new Date(row.requestedAt).toISOString().slice(0, 10);
         return (!status || row.status === status) && (!command || row.operation === command) &&
+          `${row.operationId} ${row.externalPropertyId ?? ''} ${row.resultCode ?? ''} ${row.resultMessage ?? ''}`.toLowerCase().includes(search.toLowerCase()) &&
           (!range.from || (requested >= range.from && requested < range.until));
       });
+      // Sequence is a PostgreSQL bigint, preserved as text when outside the safe integer range.
+      matching.sort((left, right) => BigInt(left.sequence) < BigInt(right.sequence) ? -1 : BigInt(left.sequence) > BigInt(right.sequence) ? 1 : 0);
+      const pages = Math.ceil(matching.length / 25);
+      const page = Math.min(Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1, Math.max(pages, 1));
+      const latest = read.data.reduce<Operation | null>((current, row) =>
+        current === null || BigInt(row.sequence) > BigInt(current.sequence) ? row : current, null);
       return <>
+        <Details items={[
+          ['Operaciones registradas', read.data.length], ['Resultados filtrados', matching.length],
+          ['Última secuencia solicitada', display(latest?.sequence)],
+          ['Procesamiento de la última operación', display(latest?.status)],
+          ['Observación reportada por la última operación', display(latest?.observedState)],
+        ]} />
+        <p className="muted">La observación pertenece al resultado de cada comando. Una operación posterior puede seguir pendiente o tener resultado desconocido.</p>
         <SourceLine read={read} />
-        <Table label="Línea temporal de publicación" rows={matching} rowKey={row => row.operationId} columns={columns}
+        <Table label="Línea temporal de publicación" rows={matching.slice((page - 1) * 25, page * 25)} rowKey={row => row.operationId} columns={columns}
           inspect={row => ({ ...read, title: `Operación ${row.operationId}`, data: { propertyId: id, channelId: channel, ...row } })} />
+        <NumberedPagination current={page} total={pages} label="Paginación de operaciones"
+          href={number => href('/sincronizaciones', { property: id, channel, operationPage: String(number) })} />
       </>;
     }}</Result>
   </section>;
@@ -64,7 +89,9 @@ export function Synchronizations() {
   const publications = useRead(id || null, signal => pms.publications(id, signal), version);
   return <>
     <Heading title="Sincronizaciones" description="Seguí los comandos de publicación registrados para una propiedad y su destino." />
-    {!id ? <Notice title="Elegí una propiedad"><Link href={href('/propiedades')}>Buscar en el PMS</Link></Notice> :
+    <PropertySelector key={id} destination="/sincronizaciones" />
+    {id && <Link href={href('/propiedades', { property: id, tab: 'publicaciones' })}>Volver a las publicaciones PMS</Link>}
+    {id &&
       <Result state={channels}>{channelRead => <Result state={publications} notFound="Propiedad inexistente">{publicationRead => {
         const channel = channelRead.data.find(item => String(item.id) === requestedChannel) ??
           channelRead.data.find(item => publicationRead.data.some(row => String(row.channelId) === String(item.id))) ?? channelRead.data[0];
@@ -89,6 +116,5 @@ export function Synchronizations() {
           <Operations key={`${id}/${channel.id}`} id={id} channel={String(channel.id)} />
         </>;
       }}</Result>}</Result>}
-    <Notice title="Jobs e intentos aún no disponibles">El historial de ejecución estará disponible cuando las estrategias registren y expongan sus trabajos.</Notice>
   </>;
 }

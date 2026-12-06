@@ -194,6 +194,12 @@ td.numeric, th.numeric { text-align: right; font-variant-numeric: tabular-nums; 
 progress { width: min(450px, 100%); height: 12px; accent-color: var(--accent); }
 .destination-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 14px; width: 100%; }
 .destination-grid > .sheet { align-content: start; }
+.remote-content { display: grid; gap: 12px; width: 100%; }
+.remote-section { width: 100%; min-width: 0; }
+.remote-section > summary { cursor: pointer; font-weight: 600; padding-block: 8px; }
+.remote-item { padding: 12px; margin-block: 8px; border: 1px solid var(--border); border-radius: 4px; }
+.remote-content p { white-space: pre-wrap; overflow-wrap: anywhere; }
+button:disabled { cursor: default; opacity: .65; }
 .calendar-source { display: grid; gap: 4px; }
 .inspector {
   position: sticky;

@@ -1,13 +1,11 @@
 import { LosslessNumber, stringify } from 'lossless-json';
 import { query, read, record, rows, type Identifier, type Read } from './http';
 
-export type OtaProperty = {
-  id: Identifier; name: string; currencyId: number; status: string; updatedAt: string;
+export type RemoteResource = Record<string, unknown> & { id: Identifier; name: string; isActive: boolean };
+export type RemoteCatalogItem = Record<string, unknown> & {
+  id: Identifier; name?: string; title?: string; status?: string; statusCode?: string;
 };
-export type Listing = {
-  id: string; title: string; currencyCode: string; statusCode: string; updatedAt: string;
-};
-export type RemoteResource = { id: Identifier; name: string; isActive: boolean };
+export type RemoteCatalog = { items: RemoteCatalogItem[]; page: number; pageSize: number; total: number };
 export type ADay = {
   date: string; price: number | null; available_units: number | null;
   closed: number | null; status: string | null;
@@ -33,8 +31,20 @@ export function validBId(value: string) {
 }
 
 export const ota = {
+  catalog: (service: 'ota-a' | 'ota-b', page: string, signal: AbortSignal) =>
+    read(service, `${service === 'ota-a' ? '/properties' : '/listings'}${query({ page, pageSize: '25' })}`, value => {
+      const result = record(value);
+      if (typeof result.total !== 'number' || typeof result.page !== 'number' || typeof result.pageSize !== 'number') {
+        throw new Error('El simulador devolvió una página inesperada.');
+      }
+      return { items: rows<RemoteCatalogItem>(result.items), page: result.page, pageSize: result.pageSize, total: result.total } satisfies RemoteCatalog;
+    }, signal),
+  aUnit: (id: string, unit: string, signal: AbortSignal) =>
+    read('ota-a', `/properties/${id}/units/${unit}`, record, signal),
+  aPlan: (id: string, unit: string, plan: string, signal: AbortSignal) =>
+    read('ota-a', `/properties/${id}/units/${unit}/rate-plans/${plan}`, record, signal),
   aProperty: (id: string, signal: AbortSignal) =>
-    read('ota-a', `/properties/${id}`, value => record(record(value).property) as OtaProperty, signal),
+    read('ota-a', `/properties/${id}`, record, signal),
   aUnits: (id: string, page: string, signal: AbortSignal) => readResources(`/properties/${id}/units`, page, signal),
   aPlans: (id: string, unit: string, page: string, signal: AbortSignal) =>
     readResources(`/properties/${id}/units/${unit}/rate-plans`, page, signal),
@@ -46,7 +56,7 @@ export const ota = {
     return read('ota-a', '/availability/list', value => rows<ADay>(record(value).days), signal, body);
   },
   bProperty: (id: string, signal: AbortSignal) =>
-    read('ota-b', `/listings/${id}`, value => record(record(value).listing) as Listing, signal),
+    read('ota-b', `/listings/${id}`, record, signal),
   bCalendar: (id: string, from: string, until: string, signal: AbortSignal) =>
     read('ota-b', `/listings/${id}/calendar${query({ from, until })}`, value => {
       const result = record(value);

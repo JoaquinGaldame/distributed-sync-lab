@@ -8,6 +8,7 @@ export type PropertyCatalogPage = {
 export type Property = PropertyItem & {
   sourceListingId: string | null; price: number; minimumNights: number | null;
   version: Identifier; updatedAt: string;
+  latitude: number | null; longitude: number | null;
 };
 export type OperationalSummary = {
   evaluationStatus: string; evaluationOutcome: string | null; evaluatedAt: string | null;
@@ -21,7 +22,7 @@ export type ScenarioStatus = {
 export type Channel = { id: Identifier; code: string; name: string; isEnabled: boolean };
 export type Publication = {
   propertyId: string; channelId: Identifier; externalPropertyId: string | null;
-  published: boolean; updatedAt: string;
+  published: boolean; createdAt: string; updatedAt: string;
 };
 export type Operation = {
   operationId: string; sequence: Identifier; operation: string; status: string;

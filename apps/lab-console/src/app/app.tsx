@@ -4,6 +4,8 @@ import { Properties } from '../features/properties';
 import { Experiments, Observability, Overview } from '../features/overview';
 import { Synchronizations } from '../features/synchronizations';
 import { OtaState } from '../features/ota-state';
+import { Channels } from '../features/channels';
+import { Publications } from '../features/publications';
 import { Copy, InspectContext, Notice, RefreshContext, SourceLine, type Evidence } from '../ui/evidence';
 import { useRead } from '../ui/use-read';
 import { Link, NavigationContext, target, type Navigation } from './navigation';
@@ -11,6 +13,8 @@ import { Link, NavigationContext, target, type Navigation } from './navigation';
 const routes = [
   { path: '/', title: 'Resumen', View: Overview },
   { path: '/propiedades', title: 'Propiedades PMS', View: Properties },
+  { path: '/canales', title: 'Canales', View: Channels },
+  { path: '/publicaciones', title: 'Publicaciones', View: Publications },
   { path: '/sincronizaciones', title: 'Sincronizaciones', View: Synchronizations },
   { path: '/ota', title: 'Estado en OTA', View: OtaState },
   { path: '/experimentos', title: 'Experimentos', View: Experiments },
@@ -78,7 +82,7 @@ export function App() {
             <Link className="brand" href="/"><span className="brand-mark" aria-hidden="true">↔</span><span>Consola del<br />laboratorio</span></Link>
             <nav aria-label="Navegación principal">
               {routes.map(({ path: item, title }) => {
-                const useProperty = active && ['/sincronizaciones', '/ota'].includes(item);
+                const useProperty = active && ['/', '/canales', '/publicaciones', '/sincronizaciones', '/ota'].includes(item);
                 return <Link key={item} href={target(item, useProperty ? { property: active } : {})}
                   aria-current={item === path ? 'page' : undefined}>{title}</Link>;
               })}
