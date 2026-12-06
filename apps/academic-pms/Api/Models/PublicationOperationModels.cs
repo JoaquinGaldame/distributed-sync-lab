@@ -4,22 +4,22 @@ using AcademicPms.Domain;
 namespace AcademicPms.Api.Models;
 
 public sealed record RequestPublicationOperation(
-    [property: Required]
-    [property: RegularExpression("^(Publish|Close|Open|Remove)$")]
+    [Required]
+    [RegularExpression("^(Publish|Close|Open|Remove)$")]
     string Operation,
     bool IfUnrequested = false);
 
 public sealed record CompletePublicationOperation(
-    [property: Required]
-    [property: RegularExpression("^(Succeeded|Failed|OutcomeUnknown)$")]
+    [Required]
+    [RegularExpression("^(Succeeded|Failed|OutcomeUnknown)$")]
     string Status,
-    [property: RegularExpression("^(Absent|Published|Closed|Removed)$")]
+    [RegularExpression("^(Absent|Published|Closed|Removed)$")]
     string? ObservedState,
-    [property: StringLength(100)]
+    [StringLength(100)]
     string? ExternalPropertyId,
-    [property: StringLength(100)]
+    [StringLength(100)]
     string? ResultCode,
-    [property: StringLength(2000)]
+    [StringLength(2000)]
     string? ResultMessage);
 
 public sealed record PublicationOperationResponse(
