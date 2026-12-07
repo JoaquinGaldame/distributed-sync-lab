@@ -1,0 +1,6 @@
+services:
+  postgres:
+    container_name: !reset null
+    ports: !override ["127.0.0.1::5432"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "postgres"]
