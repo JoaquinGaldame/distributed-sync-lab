@@ -293,6 +293,8 @@ services:
   lab-console:
     profiles: [console]
     build: ./apps/lab-console
+    environment:
+      LAB_CONSOLE_ENVIRONMENT_ID: "${LAB_CONSOLE_ENVIRONMENT_ID:-}"
     ports:
       - "127.0.0.1:${LAB_CONSOLE_PORT:-5173}:80"
     depends_on:

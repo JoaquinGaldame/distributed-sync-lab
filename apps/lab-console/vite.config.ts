@@ -1,6 +1,5 @@
 import { defineConfig, type Plugin, type ProxyOptions, type ViteDevServer } from 'vite';
 
-const pmsReadRoutes = /^\/api\/pms\/(?:health|channels|changes|publications|publication-operations|experimental-scenarios\/pms-v1\/status|properties(?:\/[^/?#]+(?:\/(?:operational-summary|resources|rates|reservations|maintenance-orders|calendar|operational-changes|experimental-provenance|publications(?:\/[0-9]+\/operations)?))?)?)(?:\?.*)?$/;
 const offline = process.env.LAB_CONSOLE_OFFLINE === '1';
 const origin = offline ? undefined : process.env.LAB_CONSOLE_ORIGIN;
 
@@ -8,12 +7,14 @@ function localApi(): Plugin {
   function install(middlewares: ViteDevServer['middlewares']) {
     middlewares.use((request, response, next) => {
       const url = request.url ?? '';
+      if (url.split('?')[0] === '/deployment.js') {
+        response.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
+        response.end('window.LAB_DEPLOYMENT = {};');
+        return;
+      }
       if (!url.startsWith('/api/')) return next();
-      const pmsRequest = url.startsWith('/api/pms/');
-      if (!offline && pmsRequest && request.method === 'GET' && pmsReadRoutes.test(url)) return next();
-
-      const code = offline ? 'offline_preview' : pmsRequest ? 'read_route_not_allowed' : 'local_pms_only';
-      response.writeHead(code === 'read_route_not_allowed' ? 405 : 503, {
+      const code = offline ? 'offline_preview' : 'deployment_not_configured';
+      response.writeHead(503, {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-store',
       });
@@ -27,12 +28,11 @@ function localApi(): Plugin {
   };
 }
 
-const proxy: Record<string, string | ProxyOptions> | undefined = offline ? undefined : origin ? { '/api/': { target: origin } } : {
-  '/api/pms/': {
-    target: process.env.LAB_PMS_ORIGIN ?? 'http://localhost:5080',
-    rewrite: (path: string) => path.slice('/api/pms'.length),
-  },
-};
+// Identity and all three APIs must come from the same deployment gateway.
+const proxy: Record<string, string | ProxyOptions> | undefined = origin ? {
+  '/api/': { target: origin },
+  '/deployment.js': { target: origin },
+} : undefined;
 
 export default defineConfig({
   plugins: origin ? [] : [localApi()],

@@ -29,7 +29,7 @@ export function Notice({ title, children, error = false }: { title: string; chil
 }
 
 export function SourceLine({ read }: { read: Pick<Read<unknown>, 'source' | 'observedAt'> }) {
-  return <p className="source-line"><code>{read.source}</code><span>Consultado {timestamp(read.observedAt)}</span></p>;
+  return <p className="source-line"><code>{read.source}</code><span>{read instanceof HttpError ? 'Intento' : 'Consultado'} {timestamp(read.observedAt)}</span></p>;
 }
 
 export function Result<T>({ state, children, empty, notFound }: {
@@ -46,6 +46,11 @@ export function Result<T>({ state, children, empty, notFound }: {
     }
     if (error instanceof HttpError && error.code === 'local_pms_only') {
       return <Notice title="OTA sin configurar en el modo local">Usá el perfil de Compose para consultar los simuladores.</Notice>;
+    }
+    if (error instanceof HttpError && error.code === 'deployment_not_configured') {
+      return withSource(<Notice title="Despliegue sin configurar" error>
+        Configurá LAB_CONSOLE_ORIGIN con el origen de la consola Compose y reiniciá Vite. PMS y ambas OTA deben usar ese mismo despliegue.
+      </Notice>);
     }
     if (error instanceof HttpError && error.code === 'availability_not_configured') {
       return withSource(<Notice title="Intervalo sin configuración">{error.message}</Notice>);

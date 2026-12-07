@@ -9,6 +9,7 @@ import { Publications } from '../features/publications';
 import { Copy, InspectContext, Notice, RefreshContext, SourceLine, type Evidence } from '../ui/evidence';
 import { useRead } from '../ui/use-read';
 import { Link, NavigationContext, target, type Navigation } from './navigation';
+import { environment } from './deployment';
 
 const routes = [
   { path: '/', title: 'Resumen', View: Overview },
@@ -25,10 +26,11 @@ function PropertyContext({ id, version }: { id: string; version: number }) {
   const state = useRead(id, signal => pms.property(id, signal), version);
   const property = state.kind === 'success' ? state.value.data : undefined;
   return <div className="property-context">
-    <div><span className="context-label">Propiedad activa</span>
-      <Link href={target('/propiedades', { property: id })}>{property?.name ?? id}</Link>
+    <div><span className="context-label">Propiedad seleccionada</span>
+      <Link href={target('/propiedades', { property: id })}>{property?.name ?? (state.kind === 'error' ? 'Nombre sin verificar' : 'Consultando nombre…')}</Link>
     </div>
-    {property && <><Copy key={id} value={id} /><span className="version-label">Versión PMS {property.version}</span></>}
+    <span>ID PMS <Copy key={id} value={id} /></span>
+    {property && <span className="version-label">Versión PMS {property.version}</span>}
   </div>;
 }
 
@@ -91,6 +93,7 @@ export function App() {
           <div className="workspace">
             <header className="toolbar">
               {active ? <PropertyContext key={active} id={active} version={version} /> : <span className="context-label">Distributed Sync Lab</span>}
+              <div className="deployment-context"><strong>{environment}</strong><span>{window.location.origin}</span></div>
               <button className="secondary" onClick={refresh}>Actualizar</button>
             </header>
             <div className={`content-grid${evidence ? ' with-inspector' : ''}`}>

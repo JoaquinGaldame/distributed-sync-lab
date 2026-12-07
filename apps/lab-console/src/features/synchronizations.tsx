@@ -12,7 +12,7 @@ import { ObservationNavigation, PublicationStateGuide } from '../ui/observation-
 import { PublicationOperationHistory, operationCommands, operationStatuses } from './publication-operation-history';
 import { GlobalPublicationOperations } from './publication-catalogs';
 
-function Operations({ id, channel }: { id: string; channel: string }) {
+function Operations({ id, channel, channelCode }: { id: string; channel: string; channelCode: string }) {
   const { params, href } = useNavigation();
   const { version } = useContext(RefreshContext);
   const [status, setStatus] = useState('');
@@ -58,7 +58,7 @@ function Operations({ id, channel }: { id: string; channel: string }) {
         ]} />
         <p className="muted">La observación pertenece al resultado de cada comando. Una operación posterior puede seguir pendiente o tener resultado desconocido.</p>
         <SourceLine read={read} />
-        <PublicationOperationHistory rows={visible.map(row => ({ ...row, propertyId: id, channelId: channel }))} read={read} view={view} onViewChange={setView} />
+        <PublicationOperationHistory rows={visible.map(row => ({ ...row, propertyId: id, channelId: channel, channelCode }))} read={read} view={view} onViewChange={setView} />
         <NumberedPagination current={page} total={pages} label="Paginación de operaciones"
           href={number => href('/sincronizaciones', { property: id, channel, operationPage: String(number) })} />
       </>;
@@ -102,7 +102,7 @@ export function Synchronizations() {
             ]} />
             <SourceLine read={channelRead} /><SourceLine read={publicationRead} />
           </section>
-          <Operations key={`${id}/${channel.id}`} id={id} channel={String(channel.id)} />
+          <Operations key={`${id}/${channel.id}`} id={id} channel={String(channel.id)} channelCode={channel.code} />
         </>;
       }}</Result>}</Result>}
   </>;

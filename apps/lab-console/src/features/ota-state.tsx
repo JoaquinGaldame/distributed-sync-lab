@@ -11,6 +11,7 @@ import { RemoteContent } from './remote-content';
 import { NumberedPagination } from '../ui/numbered-pagination';
 import { availabilityMark, CalendarDisplay, type CalendarLayer } from '../ui/annual-calendar';
 import { ObservationNavigation } from '../ui/observation-navigation';
+import { OtaObservation, type DestinationContext } from './ota-observation';
 
 type View = 'ambas' | 'ota-a' | 'ota-b';
 type RemoteDates = {
@@ -54,12 +55,10 @@ function RemotePicker({ label, current, page, state, choose, move }: {
   }}</Result>;
 }
 
-function Destination({ name, id, valid, children }: { name: string; id: string; valid: boolean; children: ReactNode }) {
+function Destination({ name, children }: { name: string; children: ReactNode }) {
   return <section className="sheet">
-    <h2>{name}</h2>
-    {!id ? <Notice title="Sin correspondencia externa registrada">El PMS no tiene un ID externo para este canal.</Notice> :
-      !valid ? <Notice title="Referencia externa incompatible" error>Revisá el ID registrado para este destino. <Copy value={id} /></Notice> :
-        children}
+    <h2>Contenido observado en {name}</h2>
+    {children}
   </section>;
 }
 
@@ -67,7 +66,9 @@ function positivePage(value: string | null) {
   return value && /^[1-9]\d{0,5}$/.test(value) ? value : '1';
 }
 
-function RemoteProperties({ property, format, aId, bId }: { property: string; format: View; aId: string; bId: string }) {
+function RemoteProperties({ property, format, aId, bId, aContext, bContext }: {
+  property: string; format: View; aId: string; bId: string; aContext?: DestinationContext; bContext?: DestinationContext;
+}) {
   const { params, href, go } = useNavigation();
   const { version } = useContext(RefreshContext);
   const sectionId = useId();
@@ -82,38 +83,57 @@ function RemoteProperties({ property, format, aId, bId }: { property: string; fo
   const planPage = positivePage(params.get('planPage'));
   const showA = format !== 'ota-b';
   const showB = format !== 'ota-a';
+  const operation = params.get('external') && (params.get('target') === 'ota-a' || params.get('target') === 'ota-b')
+    ? params.get('operation') ?? '' : '';
+  const historicalTarget = params.get('target');
   const aValid = validAId(aId);
   const bValid = validBId(bId);
-  const aProperty = useRead(showA && aValid ? aId : null, signal => ota.aProperty(aId, signal), version);
-  const bProperty = useRead(showB && bValid ? bId : null, signal => ota.bProperty(bId, signal), version);
-  const units = useRead(aProperty.kind === 'success' ? JSON.stringify([aId, unitPage]) : null,
+  const aProperty = useRead((property ? !!aContext?.channel : showA) && aValid
+    ? JSON.stringify([property, aId, historicalTarget === 'ota-a' ? operation : '']) : null,
+  signal => ota.aProperty(aId, signal), version);
+  const bProperty = useRead((property ? !!bContext?.channel : showB) && bValid
+    ? JSON.stringify([property, bId, historicalTarget === 'ota-b' ? operation : '']) : null,
+  signal => ota.bProperty(bId, signal), version);
+  const units = useRead(showA && aProperty.kind === 'success' ? JSON.stringify([aId, unitPage]) : null,
     signal => ota.aUnits(aId, unitPage, signal), version);
-  const plans = useRead(aProperty.kind === 'success' && validAId(unit) ? JSON.stringify([aId, unit, planPage]) : null,
+  const plans = useRead(showA && aProperty.kind === 'success' && validAId(unit) ? JSON.stringify([aId, unit, planPage]) : null,
     signal => ota.aPlans(aId, unit, planPage, signal), version);
-  const unitDetail = useRead(aProperty.kind === 'success' && validAId(unit) ? JSON.stringify([aId, unit]) : null,
+  const unitDetail = useRead(showA && aProperty.kind === 'success' && validAId(unit) ? JSON.stringify([aId, unit]) : null,
     signal => ota.aUnit(aId, unit, signal), version);
-  const planDetail = useRead(aProperty.kind === 'success' && validAId(unit) && validAId(plan) ? JSON.stringify([aId, unit, plan]) : null,
+  const planDetail = useRead(showA && aProperty.kind === 'success' && validAId(unit) && validAId(plan) ? JSON.stringify([aId, unit, plan]) : null,
     signal => ota.aPlan(aId, unit, plan, signal), version);
-  const aCalendar = useRead(aProperty.kind === 'success' && validAId(unit) && validAId(plan) && days > 0
+  const aCalendar = useRead(showA && aProperty.kind === 'success' && validAId(unit) && validAId(plan) && days > 0
     ? JSON.stringify([aId, unit, plan, from, days]) : null,
   signal => ota.aCalendar(aId, unit, plan, from, days, signal), version);
-  const bCalendar = useCalendarB(bProperty.kind === 'success' ? bId : '', range, days, version);
+  const bCalendar = useCalendarB(showB && bProperty.kind === 'success' ? bId : '', range, days, version);
   function update(changes: Params) {
-    go(href('/ota', { property, external: property ? null : (showA ? aId : bId), target: format, ...range, unit, plan, unitPage, planPage, ...changes }));
+    go(href('/ota', { property, external: operation ? params.get('external') : property ? null : (showA ? aId : bId),
+      operation, target: format, ...range, unit, plan, unitPage, planPage, ...changes }));
   }
   return <>
-    {property && <form className="filters" onSubmit={event => event.preventDefault()}>
-      <label>Destino<select value={format} onChange={event => update({ target: event.target.value })}>
+    {operation && <Notice title="Inspección de un ID histórico">
+      El ID proviene del resultado de la operación <Copy value={operation} />. La lectura de la OTA se realiza ahora sobre esa referencia.
+      {property && <p><Link href={href('/ota', { property })}>Volver a la publicación actual del PMS</Link></p>}
+    </Notice>}
+    <div className="destination-grid">
+      {(property || showA) && <OtaObservation service="ota-a" property={property} id={aId} valid={aValid}
+        state={aProperty} context={aContext} operation={historicalTarget === 'ota-a' ? operation : ''} />}
+      {(property || showB) && <OtaObservation service="ota-b" property={property} id={bId} valid={bValid}
+        state={bProperty} context={bContext} operation={historicalTarget === 'ota-b' ? operation : ''} />}
+    </div>
+    {property && !operation && <form className="filters" onSubmit={event => event.preventDefault()}>
+      <label>Detalle y calendario<select value={format} onChange={event => update({ target: event.target.value })}>
         <option value="ambas">OTA A y OTA B</option><option value="ota-a">OTA A</option><option value="ota-b">OTA B</option>
       </select></label>
     </form>}
     <div className="reading-context">
-      <strong>Lectura directa de los destinos</strong>
-      <p>El contenido y los calendarios provienen de cada OTA. Sus estados corresponden a la hora de consulta indicada en cada respuesta.</p>
+      <strong>Contenido, precio y disponibilidad son observaciones separadas</strong>
+      <p>La actividad de la publicación se lee en la ficha de cada OTA. El precio y la disponibilidad corresponden a las fechas del calendario y a sus propias horas de consulta. Actualizar relee primero las correspondencias del PMS.</p>
+      <p>Estas lecturas no acreditan convergencia. Esa conclusión requiere la evidencia experimental del Runner.</p>
       <a href={`#${sectionId}-calendar`}>Ir a precios y disponibilidad</a>
     </div>
     <div className="destination-grid">
-      {showA && <Destination name="OTA A" id={aId} valid={aValid}>
+      {showA && aProperty.kind === 'success' && <Destination name="OTA A">
         <Copy value={aId} />
         <Result state={aProperty} notFound="OTA A no encontró ese ID">{read => <>
           <nav className="section-index" aria-label="Secciones de OTA A">
@@ -143,7 +163,7 @@ function RemoteProperties({ property, format, aId, bId }: { property: string; fo
           </>}</Result>
         </>}</Result>
       </Destination>}
-      {showB && <Destination name="OTA B" id={bId} valid={bValid}>
+      {showB && bProperty.kind === 'success' && <Destination name="OTA B">
         <Copy value={bId} />
         <Result state={bProperty} notFound="OTA B no encontró ese ID">{read => <>
           <nav className="section-index" aria-label="Secciones de OTA B">
@@ -156,7 +176,7 @@ function RemoteProperties({ property, format, aId, bId }: { property: string; fo
       </Destination>}
     </div>
     <section className="sheet" id={`${sectionId}-calendar`}>
-      <h2>Calendario por destino</h2>
+      <h2>Observaciones de precio y disponibilidad por destino</h2>
       <div className="calendar-context">
         {showA && <Details items={[
           ['Propiedad OTA A', aId || 'Sin ID'], ['Unidad del calendario', unit || 'Sin seleccionar'], ['Plan del calendario', plan || 'Sin seleccionar'],
@@ -201,12 +221,12 @@ function CalendarTable({ reads, range, showA, showB, queryYear }: {
     { title: 'Precio A', numeric: true, render: row => display(row.a?.price) },
     { title: 'Unidades A', numeric: true, render: row => display(row.a?.available_units) },
     { title: 'Código de cierre A', render: row => display(row.a?.closed) },
-    { title: 'Estado A', render: row => row.a?.status ? <Badge>{row.a.status}</Badge> : 'Sin estado reportado' },
+    { title: 'Disponibilidad A', render: row => row.a?.status ? <Badge>{row.a.status}</Badge> : 'Sin estado reportado' },
   );
   if (b) columns.push(
     { title: `Precio B (${b.currencyCode}, unid. menores)`, numeric: true, render: row => display(row.b?.amountMinor) },
     { title: 'Origen precio B', render: row => display(row.b?.priceSource) },
-    { title: 'Estado B', render: row => <Badge>{row.b?.stateCode ?? 'Sin observación'}</Badge> },
+    { title: 'Disponibilidad B', render: row => <Badge>{row.b?.stateCode ?? 'Sin observación'}</Badge> },
   );
   const rows = [...byDay.values()].sort((left, right) => left.date.localeCompare(right.date));
   const layers: CalendarLayer<ObservedDay>[] = [];
@@ -225,6 +245,7 @@ export function OtaState() {
   const id = params.get('property') ?? '';
   const requested = params.get('target');
   const external = params.get('external') ?? '';
+  const historical = !!params.get('operation') && !!external && (requested === 'ota-a' || requested === 'ota-b');
   const format: View = requested === 'ota-a' || requested === 'ota-b' ? requested : 'ambas';
   const channels = useRead(id || null, pms.channels, version);
   const publications = useRead(id || null, signal => pms.publications(id, signal), version);
@@ -239,15 +260,19 @@ export function OtaState() {
           aId={requested === 'ota-a' ? external : ''} bId={requested === 'ota-b' ? external : ''} />}
     </> :
       <Result state={channels}>{channelRead => <Result state={publications} notFound="Propiedad inexistente">{publicationRead => {
-        const externalId = (code: string) => {
+        const context = (code: string): DestinationContext => {
           const channel = channelRead.data.find(item => item.code === code);
-          return channel ? publicationRead.data.find(item => String(item.channelId) === String(channel.id))?.externalPropertyId ?? '' : '';
+          const publication = channel ? publicationRead.data.find(item => String(item.channelId) === String(channel.id)) : undefined;
+          return { channel, publication, pmsRead: publicationRead };
         };
+        const aContext = context('ota-a');
+        const bContext = context('ota-b');
         return <>
           <Link href={href('/propiedades', { property: id, tab: 'publicaciones' })}>Volver a la propiedad PMS y sus publicaciones</Link>
           <Link href={href('/ota', { target: format === 'ambas' ? 'ota-a' : format })}>Explorar catálogo externo</Link>
-          <SourceLine read={publicationRead} />
-          <RemoteProperties property={id} format={format} aId={externalId('ota-a')} bId={externalId('ota-b')} />
+          <RemoteProperties key={id} property={id} format={format} aContext={aContext} bContext={bContext}
+            aId={historical && requested === 'ota-a' ? external : aContext.publication?.externalPropertyId ?? ''}
+            bId={historical && requested === 'ota-b' ? external : bContext.publication?.externalPropertyId ?? ''} />
         </>;
       }}</Result>}</Result>}
   </>;

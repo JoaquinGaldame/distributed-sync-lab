@@ -119,6 +119,14 @@ label > select { max-width: 100%; }
 .property-context { display: flex; align-items: center; flex-wrap: wrap; gap: 7px 14px; min-width: 0; }
 .property-context > div { display: grid; min-width: 0; }
 .property-context a { font-weight: 600; overflow-wrap: anywhere; }
+.toolbar { flex-wrap: wrap; }
+.deployment-context { display: grid; gap: 4px; min-width: 0; font-size: .875rem; overflow-wrap: anywhere; }
+.deployment-context span { color: var(--muted); }
+.ota-observation { gap: 16px; border-radius: 8px; }
+.ota-observation .observed-status { font-size: 1.25rem; line-height: 1.75rem; }
+.ota-observation .observed-status .badge { white-space: normal; }
+.pms-observation { display: grid; gap: 12px; width: 100%; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
+.pms-observation h3 { margin: 0; font-size: 1rem; line-height: 1.5rem; }
 .context-label, .version-label { color: var(--muted); font-size: .83rem; }
 .version-label { padding-inline-start: 10px; border-inline-start: 1px solid var(--border); }
 .content-grid { display: grid; gap: 24px; max-width: 1720px; margin: auto; padding: 26px clamp(16px, 2.6vw, 36px) 44px; }

@@ -43,10 +43,11 @@ export function PublicationOperationHistory({ rows, read, view, onViewChange, gl
       <Link href={href('/sincronizaciones', { property: row.propertyId, channel: String(row.channelId) })}>Historial de esta propiedad y canal</Link>
       <Link href={href('/publicaciones', { property: row.propertyId })}>Ver publicaciones</Link>
       {row.externalPropertyId && ['ota-a', 'ota-b'].includes(row.channelCode ?? '') &&
-        <Link href={href('/ota', { target: row.channelCode, external: row.externalPropertyId })}>Inspeccionar ID externo del resultado</Link>}
+        <Link href={href('/ota', { property: row.propertyId, target: row.channelCode, external: row.externalPropertyId,
+          operation: row.operationId })}>Inspeccionar ID histórico del resultado</Link>}
     </div>;
   }
-  if (global) columns.push({ title: 'Navegación', render: navigation });
+  columns.push({ title: 'Navegación', render: navigation });
   return <>
     <ViewSwitch label="Representación del historial" value={view} onChange={onViewChange} options={[
       { value: 'table', label: 'Tabla' }, { value: 'timeline', label: 'Cronología' },
@@ -75,7 +76,7 @@ export function PublicationOperationHistory({ rows, read, view, onViewChange, gl
           {global && <Details items={[
             ['ID PMS', <Copy value={row.propertyId} />], ['ID canal', String(row.channelId)],
           ]} />}
-          {global && navigation(row)}
+          {navigation(row)}
           <InspectButton value={{ ...read, data: row }} title={`Operación ${row.operationId}`} />
         </article>)}
       </div>}
