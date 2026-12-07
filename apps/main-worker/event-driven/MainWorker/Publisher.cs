@@ -63,7 +63,7 @@ internal sealed class Publisher(Settings settings, DateWindow window, PmsReader 
                 Detail: new { result.Topic, partition = result.Partition.Value, offset = result.Offset.Value }));
             store.Update(dispatch with { Remaining = [] });
         }
-        catch (ProduceException<string, byte[]> error) when (!error.Error.IsFatal && !error.Error.IsRetriable)
+        catch (ProduceException<string, byte[]> error) when (!error.Error.IsFatal)
         {
             store.Write(dispatch, new("publish", "unconfirmed", Detail: error.Error.Reason));
         }
