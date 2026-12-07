@@ -18,7 +18,7 @@ $databases = @(
     @{ Name = 'ota_b_simulator_db'; Role = 'ota_b_simulator_user'; File = 'ota-b.dump' }
 )
 
-# Validate every input before invoking Docker or creating a project.
+# Validate every input before invoking Docker or changing the original databases.
 $invalidSnapshots = $false
 foreach ($database in $databases) {
     $path = Join-Path $SnapshotDirectory $database.File
@@ -49,59 +49,49 @@ function Invoke-Docker {
     return ($output -join [Environment]::NewLine)
 }
 
-$timestamp = [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss', [Globalization.CultureInfo]::InvariantCulture)
-$suffix = [Guid]::NewGuid().ToString('N').Substring(0, 16)
-$project = "sync-baseline-$timestamp-$suffix"
+$containerName = 'sync-lab-postgres'
 $containerId = ''
-$containerName = '(sin identificar)'
 $step = 'verificar-docker'
 $databaseName = 'rental_management, ota_a_simulator_db, ota_b_simulator_db'
 $exitCode = 1
-$composeArguments = @(
-    'compose', '--project-name', $project,
-    '--project-directory', $repositoryRoot,
-    '--env-file', (Join-Path $PSScriptRoot 'restore.env'),
-    '-f', (Join-Path $repositoryRoot 'compose.yaml'),
-    '-f', (Join-Path $PSScriptRoot 'compose.restore.yaml')
-)
-
 try {
     $null = Get-Command docker -ErrorAction Stop
-    Write-Host "Proyecto aislado: $project"
-
-    $step = 'validar-compose'
-    $null = Invoke-Docker -Arguments ($composeArguments + @('config', '--quiet'))
-
-    $step = 'iniciar-postgres-y-esperar-disponibilidad'
-    $startup = Invoke-Docker -Arguments ($composeArguments + @('up', '-d', '--no-deps', '--wait', '--wait-timeout', '120', 'postgres'))
-    if ($startup) { Write-Host $startup }
+    Write-Host "Destino fijo: $containerName (bases originales de Lab Console)."
+    Write-Host 'Se reemplazaran los objetos incluidos en los snapshots y sus datos. Las estrategias y los pedidos de escritura deben estar detenidos.'
 
     $step = 'identificar-contenedor'
-    $containerId = (Invoke-Docker -Arguments ($composeArguments + @('ps', '--all', '--quiet', 'postgres'))).Trim()
-    if (-not $containerId -or $containerId -match '\s') {
-        throw 'Compose debe devolver exactamente un contenedor PostgreSQL.'
+    $identity = (Invoke-Docker -Arguments @('inspect', '--type', 'container', '--format', '{{.Id}}|{{.Name}}|{{.State.Running}}', $containerName)).Trim().Split('|')
+    if ($identity.Count -ne 3 -or $identity[0] -notmatch '^[0-9a-f]{64}$' -or $identity[1] -ne '/sync-lab-postgres' -or $identity[2] -ne 'true') {
+        throw 'Debe existir el contenedor sync-lab-postgres y estar en ejecucion. No se creara ni elegira otro destino.'
     }
-    $containerName = (Invoke-Docker -Arguments @('inspect', '--format', '{{.Name}}', $containerId)).Trim().TrimStart('/')
-    if (-not $containerName) {
-        throw 'Docker devolvio un nombre de contenedor vacio.'
+    # Pin every following command to the inspected container, even if a name is reused.
+    $containerId = $identity[0]
+    $step = 'verificar-disponibilidad'
+    $null = Invoke-Docker -Arguments @('exec', $containerId, 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres')
+
+    # Copy and validate all three archives before the first destructive restore.
+    foreach ($database in $databases) {
+        $databaseName = $database.Name
+        $source = Join-Path $SnapshotDirectory $database.File
+        $destination = '/tmp/restore-original-' + $database.File
+        $step = 'copiar-snapshot'
+        Write-Host "Copiando $source para $databaseName"
+        $null = Invoke-Docker -Arguments @('cp', $source, "${containerId}:$destination")
+        $step = 'validar-archivo-pg-restore'
+        $null = Invoke-Docker -Arguments @('exec', $containerId, 'pg_restore', '--list', $destination)
     }
 
     foreach ($database in $databases) {
         $databaseName = $database.Name
-        $source = Join-Path $SnapshotDirectory $database.File
-        $destination = '/tmp/' + $database.File
-
-        $step = 'copiar-snapshot'
-        Write-Host "Copiando $source para $databaseName"
-        $null = Invoke-Docker -Arguments ($composeArguments + @('cp', $source, "postgres:$destination"))
+        $destination = '/tmp/restore-original-' + $database.File
 
         $step = 'restaurar-snapshot'
         Write-Host "Restaurando $databaseName con rol $($database.Role)"
-        $null = Invoke-Docker -Arguments ($composeArguments + @(
-            'exec', '-T', 'postgres', 'pg_restore', '-U', 'postgres', '-d', $databaseName,
+        $null = Invoke-Docker -Arguments @(
+            'exec', $containerId, 'pg_restore', '-U', 'postgres', '-d', $databaseName,
             "--role=$($database.Role)", '--no-owner', '--no-privileges',
-            '--single-transaction', '--exit-on-error', $destination
-        ))
+            '--clean', '--if-exists', '--single-transaction', '--exit-on-error', $destination
+        )
     }
 
     $checks = @(
@@ -116,10 +106,10 @@ try {
         $databaseName = $check.Database
         $step = 'comprobar-linea-base/' + $check.Table
         try {
-            $count = (Invoke-Docker -Arguments ($composeArguments + @(
-                'exec', '-T', 'postgres', 'psql', '-X', '-U', 'postgres', '-d', $databaseName,
+            $count = (Invoke-Docker -Arguments @(
+                'exec', $containerId, 'psql', '-X', '-U', 'postgres', '-d', $databaseName,
                 '-At', '-v', 'ON_ERROR_STOP=1', '-c', "SELECT count(*) FROM public.$($check.Table);"
-            ))).Trim()
+            )).Trim()
             if ($count -notmatch '^[0-9]+$') {
                 throw "El conteo devuelto es invalido: '$count'."
             }
@@ -143,11 +133,11 @@ try {
         $exitCode = 1
     }
     elseif ($discrepancies -gt 0) {
-        [Console]::Error.WriteLine('Los dumps contienen registros de publicaciones, operaciones o alojamientos externos. La linea base de alta inicial requiere los cuatro conteos en cero.')
+        [Console]::Error.WriteLine('Las bases originales no cumplen la linea base de alta inicial. Revisa los snapshots y si hubo escrituras concurrentes. Se requieren los cuatro conteos en cero.')
         $exitCode = 3
     }
     else {
-        Write-Host 'Restauracion completada. Linea base de alta inicial verificada.'
+        Write-Host 'Restauracion del entorno original completada. Linea base de alta inicial verificada.'
         $exitCode = 0
     }
 }
@@ -156,11 +146,9 @@ catch {
     $exitCode = 1
 }
 finally {
-    Write-Host "Proyecto Compose: $project"
     Write-Host "Contenedor PostgreSQL: $containerName"
     if ($containerId) { Write-Host "ID del contenedor: $containerId" }
-    Write-Host 'Se conservan los recursos que Docker haya creado para este proyecto.'
-    Write-Host "Inspeccion por etiqueta: docker ps -a --filter label=com.docker.compose.project=$project"
+    Write-Host 'No se crean proyectos, contenedores ni volumenes nuevos. Las copias aisladas no se modifican.'
 }
 
 exit $exitCode

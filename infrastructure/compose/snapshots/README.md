@@ -1,30 +1,36 @@
-# Restauración manual de la línea base
+# Restauración de las bases originales
 
-Estos comandos restauran los tres snapshots en un proyecto Compose nuevo por ejecución. Requieren Docker accesible, Compose con soporte para `!reset`, `!override` y `up --wait --wait-timeout`, y PowerShell 5.1 o posterior en Windows o Bash en Linux. El override sigue el mecanismo de aislamiento utilizado por Experiment Runner.
+Los scripts restauran los tres snapshots **en `sync-lab-postgres`**, el contenedor PostgreSQL del entorno original de Lab Console (`localhost:5173` en la configuración predeterminada).
+
+Reemplazan los objetos incluidos en los snapshots y sus datos. No crean proyectos, contenedores ni volúmenes nuevos. No modifican las copias `sync-e2-…` o `sync-baseline-…` y no aceptan cambiar el destino mediante parámetros o variables de entorno.
 
 ## Uso
 
-Desde la raíz del repositorio, en PowerShell para Windows.
+Requieren Docker accesible, `sync-lab-postgres` en ejecución y PowerShell 5.1 o posterior en Windows o Bash en Linux. Las tres bases y sus roles deben existir en ese contenedor.
+
+Antes de ejecutar, detené las estrategias que escriben en las bases originales y evitá enviar pedidos o mutaciones durante la restauración. Los scripts no detienen ni reinician servicios y no borran los diarios, colas o estados persistidos de las estrategias. No ejecutes dos restauraciones simultáneas.
+
+Desde la raíz del repositorio, en PowerShell:
 
 ```powershell
 .\infrastructure\compose\snapshots\restore.ps1
 ```
 
-En Bash para Linux.
+En Bash:
 
 ```bash
 bash infrastructure/compose/snapshots/restore.sh
 ```
 
-Ambos usan por defecto los siguientes archivos, relativos a la raíz del repositorio aunque se invoquen desde otro directorio.
+Ambos utilizan por defecto `tmp/experiment-seeds`, relativo a la raíz del repositorio aunque se invoquen desde otro directorio.
 
-```text
-tmp/experiment-seeds/pms.dump
-tmp/experiment-seeds/ota-a.dump
-tmp/experiment-seeds/ota-b.dump
-```
+| Snapshot | Base original | Rol de restauración |
+|---|---|---|
+| `pms.dump` | `rental_management` | `rental_management_user` |
+| `ota-a.dump` | `ota_a_simulator_db` | `ota_a_simulator_user` |
+| `ota-b.dump` | `ota_b_simulator_db` | `ota_b_simulator_user` |
 
-También se puede indicar otro directorio. Una ruta relativa proporcionada explícitamente se interpreta desde el directorio de trabajo del usuario.
+Se puede indicar otro directorio de snapshots. Esto cambia los archivos de entrada, **no el contenedor de destino**. Una ruta relativa explícita se interpreta desde el directorio de trabajo del usuario.
 
 ```powershell
 .\infrastructure\compose\snapshots\restore.ps1 -SnapshotDirectory 'D:\Snapshots del laboratorio'
@@ -34,32 +40,31 @@ También se puede indicar otro directorio. Una ruta relativa proporcionada expl�
 bash infrastructure/compose/snapshots/restore.sh '/home/usuario/Snapshots del laboratorio'
 ```
 
-La validación de los tres archivos, incluida la comprobación de que tengan contenido, se realiza antes de invocar Docker. Los errores muestran la ruta y la base correspondiente.
+## Selección del destino y restauración
 
-## Aislamiento y restauración
-
-Cada ejecución genera un nombre de proyecto `sync-baseline-<fecha UTC>-<identificador aleatorio>`. El archivo compartido `compose.restore.yaml` se combina con el `compose.yaml` de la raíz. Permite que Compose asigne el nombre del contenedor y un puerto libre en `127.0.0.1`. El volumen `postgres-data` pertenece al proyecto generado y conserva el estado restaurado. El archivo compartido `restore.env` hace explícita la configuración de entorno usada en lugar del `.env` de la raíz.
-
-El servicio PostgreSQL utiliza la imagen y el script `init-databases.sql` definidos en el repositorio. La comprobación de disponibilidad consulta el servidor mediante TCP y la espera de arranque tiene un máximo de 120 segundos. El script de inicialización crea las bases y sus propietarios antes de la restauración.
-
-| Archivo | Base | Rol de restauración |
-|---|---|---|
-| `pms.dump` | `rental_management` | `rental_management_user` |
-| `ota-a.dump` | `ota_a_simulator_db` | `ota_a_simulator_user` |
-| `ota-b.dump` | `ota_b_simulator_db` | `ota_b_simulator_user` |
-
-Las opciones de `pg_restore` coinciden con `RestoreAsync` de `apps/experiment-runner/Lab.cs`.
+1. Se comprueba que los tres archivos existan y tengan contenido, antes de invocar Docker.
+2. Se inspecciona el contenedor con nombre exacto `sync-lab-postgres`. Si falta o está detenido, el script falla sin crear ni elegir otro contenedor.
+3. Se fija su ID para todas las operaciones posteriores y se verifica la disponibilidad de PostgreSQL por TCP dentro del contenedor.
+4. Se copian los tres snapshots a `/tmp/restore-original-<archivo>` y se comprueba que `pg_restore --list` pueda leer cada archivo, antes de modificar cualquier base.
+5. Se restaura cada base usando estas opciones:
 
 ```text
 -U postgres -d <base> --role=<propietario>
---no-owner --no-privileges --single-transaction --exit-on-error
+--no-owner --no-privileges --clean --if-exists
+--single-transaction --exit-on-error
 ```
 
-La conexión utiliza `postgres` y `--role` establece el propietario bajo el cual se ejecuta la restauración. Cada dump se copia al contenedor mediante `docker compose cp` y se restaura en una transacción independiente. Los archivos originales y las copias de `/tmp/` quedan disponibles. Si falla una restauración, las bases que ya se restauraron conservan sus resultados y la transacción fallida se revierte según las opciones de PostgreSQL. Cada reejecución del comando crea otro proyecto.
+`--clean --if-exists` elimina los objetos incluidos en el dump antes de recrearlos y cargar sus datos. Esto permite restaurar sobre las bases que conservan la corrida de E1, en lugar de intentar cargar un dump sobre tablas existentes sin limpiarlas.
 
-## Comprobaciones de alta inicial
+La limpieza y restauración de cada base comparten una transacción. Si una falla, esa transacción se revierte y el script se detiene. Las bases restauradas previamente conservan sus resultados: **no hay una transacción común a las tres bases**. Los archivos de origen y las copias del contenedor quedan disponibles.
 
-Tras restaurar los tres archivos se consultan estos cuatro conteos.
+`--clean` no elimina objetos adicionales ajenos al snapshot. Si hubo cambios de esquema respecto de los respaldos, la restauración puede fallar por dependencias y debe revisarse antes de continuar.
+
+Los scripts no dependen del proyecto Compose activo ni del `.env`, y ya no utilizan `compose.restore.yaml` o `restore.env`. Cada reejecución restaura el mismo contenedor original. El comportamiento de Experiment Runner no cambia.
+
+## Comprobaciones finales
+
+Tras restaurar las tres bases se consultan estos cuatro conteos en el mismo contenedor:
 
 | Base | Tabla | Valor requerido |
 |---|---|---|
@@ -68,33 +73,15 @@ Tras restaurar los tres archivos se consultan estos cuatro conteos.
 | `ota_a_simulator_db` | `public.properties` | `0` |
 | `ota_b_simulator_db` | `public.listings` | `0` |
 
-Se imprime el resultado individual de cada comprobación. Un conteo mayor que cero señala que los respaldos contienen estado previo de publicación incompatible con la línea base de alta inicial. Un error al consultar una tabla deja la comprobación identificada como fallida y se continúa con las demás consultas.
+Se imprime cada resultado. Un valor mayor que cero indica que las bases originales no cumplen la línea base; hay que revisar los snapshots y posibles escrituras concurrentes. Un error de consulta se identifica y se continúa con las demás comprobaciones.
 
-Las cuatro comprobaciones acreditan esas condiciones de la línea base. La elegibilidad del alojamiento y la cobertura de siete noches se verifican en el escenario manual de E2, utilizando la muestra y la ventana elegidas. La activación de E1, E2 o E3 corresponde a quien ejecuta el escenario.
+La salida final identifica `sync-lab-postgres` y su ID cuando pudo verificarse. Los errores indican el paso y la base. Estos conteos no certifican elegibilidad, cobertura de calendario ni convergencia.
 
 | Código de salida | Resultado |
 |---|---|
-| `0` | Las tres restauraciones y los cuatro conteos terminaron correctamente. |
-| `1` | Error de Docker, restauración o comprobación SQL. Se informa el paso y la base. |
-| `2` | Snapshot ausente o vacío. Bash también utiliza este código ante argumentos de uso inválidos. |
-| `3` | Restauración completa con discrepancias en los conteos de la línea base. |
+| `0` | Tres restauraciones completadas y cuatro conteos en cero. |
+| `1` | Error de Docker, destino, disponibilidad, archivo, restauración o consulta. |
+| `2` | Snapshot ausente o vacío. Bash también devuelve este código ante argumentos inválidos. |
+| `3` | Restauración completa con discrepancias en los conteos. |
 
-## Identificar e inspeccionar el entorno
-
-La salida final muestra el proyecto, el nombre real del contenedor y su ID cuando pudo identificarse. Los recursos se conservan para inspección tanto al finalizar correctamente como ante un error posterior a su creación.
-
-Con el nombre impreso como `<proyecto>`, se pueden identificar contenedores y volúmenes mediante sus etiquetas.
-
-```text
-docker ps -a --filter label=com.docker.compose.project=<proyecto>
-docker volume ls --filter label=com.docker.compose.project=<proyecto>
-docker inspect <contenedor>
-```
-
-Para consultar el puerto asignado, desde la raíz del repositorio se utiliza la misma combinación de archivos.
-
-```text
-docker compose --project-name <proyecto> --env-file infrastructure/compose/snapshots/restore.env -f compose.yaml -f infrastructure/compose/snapshots/compose.restore.yaml port postgres 5432
-```
-
-La restauración conserva el proyecto y sus volúmenes. Los scripts realizan la preparación de las bases y dejan su inspección y la ejecución del escenario como acciones manuales posteriores.
+Después de una restauración exitosa, pulsá **Actualizar** en Lab Console. Para `1000043599728796614`, con la línea base sin publicaciones, las tarjetas deben mostrar **Publicación sin vínculo**. El catálogo externo debe quedar vacío. Si volvés a iniciar una estrategia, sus nuevos pedidos o su estado persistido pueden volver a modificar estas bases.
