@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Diagnostics;
+using System.Net.Sockets;
 using System.Text.Json;
 using Npgsql;
 
@@ -69,7 +70,7 @@ internal sealed class Lab(string root, string directory, string project, string 
         }
     }
 
-    public async Task<NpgsqlDataSource> RestoreAsync(string[] dumps, CancellationToken token)
+    public async Task RestoreAsync(string[] dumps, CancellationToken token)
     {
         await ComposeAsync(token, "up", "-d", "--wait", "postgres");
         var databases = new[] { "rental_management", "ota_a_simulator_db", "ota_b_simulator_db" };
@@ -89,12 +90,61 @@ internal sealed class Lab(string root, string directory, string project, string 
             if (count.Trim() != "0")
                 throw new InvalidOperationException($"El snapshot de {database} contiene alojamientos.");
         }
-        var endpoint = await EndpointAsync("postgres", 5432, token);
-        return NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder
+    }
+
+    public async Task<NpgsqlDataSource> ConnectDatabaseAsync(CancellationToken token)
+    {
+        const int maxAttempts = 5;
+        Uri? endpoint = null;
+        Exception? lastError = null;
+        var attempt = 0;
+        try
         {
-            Host = endpoint.Host, Port = endpoint.Port, Database = databases[0],
-            Username = owners[0], Password = "rental_management_password"
-        }.ConnectionString);
+            for (attempt = 1; attempt <= maxAttempts; attempt++)
+            {
+                // Compose may recreate PostgreSQL while bringing up API dependencies.
+                // Resolve the published port again on every attempt; never reuse the restore-time binding.
+                endpoint = await EndpointAsync("postgres", 5432, token);
+                var database = NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder
+                {
+                    Host = endpoint.Host, Port = endpoint.Port, Database = "rental_management",
+                    Username = "rental_management_user", Password = "rental_management_password"
+                }.ConnectionString);
+                try
+                {
+                    await using var probe = database.CreateCommand("SELECT 1");
+                    if (!Equals(await probe.ExecuteScalarAsync(token), 1))
+                        throw new InvalidOperationException("PostgreSQL no devolvió SELECT 1 = 1.");
+                    return database;
+                }
+                catch (Exception error)
+                {
+                    await database.DisposeAsync();
+                    lastError = error;
+                    if (token.IsCancellationRequested || attempt == maxAttempts || !ConnectionRefused(error))
+                        throw;
+                }
+                await Task.Delay(TimeSpan.FromSeconds(1), token);
+            }
+            throw new InvalidOperationException("Se agotaron los intentos de conexión a PostgreSQL.");
+        }
+        catch (Exception error)
+        {
+            var context = $"PostgreSQL del proyecto {project}; último endpoint resuelto=" +
+                $"{endpoint?.Authority ?? "sin resolver"}; intento={attempt}/{maxAttempts}.";
+            if (token.IsCancellationRequested)
+                throw new OperationCanceledException(context + " Preparación cancelada o plazo agotado.",
+                    lastError ?? error, token);
+            throw new InvalidOperationException(context, error);
+        }
+
+        static bool ConnectionRefused(Exception error)
+        {
+            for (Exception? cause = error; cause is not null; cause = cause.InnerException)
+                if (cause is SocketException { SocketErrorCode: SocketError.ConnectionRefused })
+                    return true;
+            return false;
+        }
     }
 
     public void Configure(Scenario scenario, string[] sample, Channel[] channels)

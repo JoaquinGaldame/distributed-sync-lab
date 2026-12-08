@@ -57,9 +57,10 @@ try
         }
         lab.Prepare(scenario);
         prepared = true;
-        await using var database = await lab.RestoreAsync(dumps, setup.Token);
+        await lab.RestoreAsync(dumps, setup.Token);
         using var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(30) };
         var endpoints = await lab.StartApisAsync(http, setup.Token);
+        await using var database = await lab.ConnectDatabaseAsync(setup.Token);
         var workload = new Workload(database, http, endpoints.Pms, scenario);
         (result.Sample, result.Channels) = await workload.SelectAsync(setup.Token);
         var propertyIds = result.Sample.Select(property => property.Id).ToArray();
@@ -77,15 +78,16 @@ try
         await new Execution(lab, workload, verifier, http, endpoints.Proxy, activation, result, directory)
             .RunAsync(shutdown.Token);
     }
-    catch (OperationCanceledException)
+    catch (OperationCanceledException error)
     {
         result.Status = shutdown.IsCancellationRequested ? "cancelled"
             : result.WorkloadStartedAtUtc.HasValue ? "timed_out" : "setup_timed_out";
+        result.Error = error.ToString();
     }
     catch (Exception error)
     {
         result.Status = "failed";
-        result.Error = error.Message;
+        result.Error = error.ToString();
     }
     finally
     {
