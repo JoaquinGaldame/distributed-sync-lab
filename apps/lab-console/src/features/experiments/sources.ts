@@ -1,0 +1,38 @@
+import { detail, download, evidencePage, remoteKey, runPath, type CatalogItem } from '../../api/experiments';
+import { object, rows, string, type EvidenceAccess, type ExperimentRun, type JsonLine } from './model';
+
+export function localAccess(files: Map<string, File>, readLines: (file: File) => Promise<{ entries: JsonLine[]; issues: string[] }>): EvidenceAccess {
+  const cache = new Map<string, ReturnType<typeof readLines>>();
+  return {
+    async loadPage(name, filter, signal) {
+      const file = files.get(name);
+      if (!file) throw new Error('El archivo no está disponible en la carpeta importada.');
+      signal.throwIfAborted();
+      if (!cache.has(name)) cache.set(name, readLines(file).catch(error => { cache.delete(name); throw error; }));
+      const all = await cache.get(name)!;
+      signal.throwIfAborted();
+      const matches = all.entries.filter(entry => entry.line > filter.afterLine &&
+        (!filter.phase || String(entry.data.phase) === filter.phase) &&
+        (!filter.destination || (name === 'observations.jsonl' ? rows(entry.data.targets).some(target => target.destination === filter.destination) : entry.data.destination === filter.destination)) &&
+        (name !== 'traffic.jsonl' || !filter.faultsOnly || entry.data.faultId != null));
+      const entries = matches.slice(0, filter.limit);
+      const hasMore = matches.length > entries.length;
+      return { entries, issues: all.issues, hasMore, nextAfterLine: hasMore ? entries.at(-1)!.line : null, fileRevision: `${file.size}-${file.lastModified}` };
+    },
+    async download(name, signal) {
+      signal.throwIfAborted();
+      const file = files.get(name);
+      if (!file) throw new Error('El archivo no está disponible.');
+      return file;
+    },
+  };
+}
+export async function loadRemoteRun(item: CatalogItem, signal: AbortSignal): Promise<ExperimentRun> {
+  const read = await detail(item.runKey, signal);
+  const data = read.data;
+  return { key: remoteKey(item.runKey), id: string(data.run?.id), folder: `results/raw/${item.runKey}`,
+    importedAt: read.observedAt, origin: { kind: 'api', runKey: item.runKey, endpoint: `/api/pms${runPath(item.runKey)}` },
+    run: object(data.run), metrics: data.metrics ?? undefined, issues: data.issues,
+    files: new Map(data.evidence.map(file => [file.name, file])),
+    access: { loadPage: (name, filter, abort) => evidencePage(item.runKey, name, filter, abort), download: (name, abort) => download(item.runKey, name, abort) } };
+}

@@ -45,6 +45,14 @@ services:
     environment:
       ASPNETCORE_HTTP_PORTS: 8080
       ConnectionStrings__PmsDb: Host=postgres;Port=5432;Database=rental_management;Username=rental_management_user;Password=${PMS_DB_PASSWORD:-rental_management_password}
+      ExperimentResults__RootPath: /app/results/raw
+    volumes:
+      - type: bind
+        source: ./results/raw
+        target: /app/results/raw
+        read_only: true
+        bind:
+          create_host_path: false
     ports:
       - "127.0.0.1:${LAB_PMS_PORT:-5080}:8080"
     depends_on:

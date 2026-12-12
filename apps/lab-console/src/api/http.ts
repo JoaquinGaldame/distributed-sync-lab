@@ -53,15 +53,18 @@ export async function read<T>(
       ...(body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body } : {}),
     });
     text = await response.text();
-  } catch {
-    throw new HttpError(0, 'La consulta no devolvió una respuesta HTTP completa.', source, new Date().toISOString());
+  } catch (error) {
+    if (signal.aborted) throw error;
+    const timeout = requestSignal.aborted;
+    throw new HttpError(0, timeout ? 'La consulta agotó el tiempo de espera.' : 'La consulta no devolvió una respuesta HTTP completa.',
+      source, new Date().toISOString(), timeout ? 'request_timeout' : 'network_error');
   }
   const observedAt = new Date().toISOString();
   let value: unknown;
   try {
     value = response.headers.get('content-type')?.includes('json') ? parse(text, null, { parseNumber }) : text;
   } catch {
-    throw new HttpError(response.status, 'La respuesta JSON es inválida.', source, observedAt);
+    throw new HttpError(response.status, 'La respuesta JSON es inválida.', source, observedAt, 'invalid_response');
   }
   if (!response.ok) {
     const error = value && typeof value === 'object' && !Array.isArray(value) ? record(value) : {};
@@ -74,13 +77,13 @@ export async function read<T>(
       response.status >= 500 ? `HTTP ${response.status}` : (message ?? `HTTP ${response.status}`),
       source,
       observedAt,
-      typeof details.code === 'string' ? details.code : undefined,
+      typeof details.code === 'string' ? details.code : typeof error.code === 'string' ? error.code : undefined,
     );
   }
   try {
     return { data: decode(service === 'pms' ? value : record(value).data), source, observedAt };
   } catch (error) {
-    throw new HttpError(response.status, (error as Error).message, source, observedAt);
+    throw new HttpError(response.status, (error as Error).message, source, observedAt, 'invalid_response');
   }
 }
 

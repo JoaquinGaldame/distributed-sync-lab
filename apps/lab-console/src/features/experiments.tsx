@@ -1,9 +1,14 @@
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Badge, Details, Heading, InspectContext, Notice } from '../ui/evidence';
+import { Badge, Details, Heading, InspectContext, Notice, RefreshContext } from '../ui/evidence';
+import { HttpError } from '../api/http';
+import { type CatalogItem } from '../api/experiments';
+import { importFolders } from './experiments/files';
+import { loadRemoteRun } from './experiments/sources';
+import { useExperimentCatalog } from './experiments/use-experiment-catalog';
 import {
-  codeVersion, conditions, conditionState, evidenceNames, importFolders, measured, metricValue, metrics,
-  number, object, readLines, rows, string, type ImportedRun, type LineEvidence,
-} from './experiments/files';
+  codeVersion, conditions, conditionState, evidenceNames, measured, metricValue, metrics,
+  number, object, rows, string, type ExperimentRun, type EvidencePage,
+} from './experiments/model';
 
 function valueText(value: unknown): string {
   if (value == null || value === '') return 'Sin registrar';
@@ -14,27 +19,28 @@ function valueText(value: unknown): string {
 function utc(value: unknown): string {
   return string(value) ? string(value).replace(/\+00:00$/, 'Z') : 'Sin registrar';
 }
-const strategy = (run: ImportedRun) => string(run.run.strategy).toUpperCase() || 'Sin estrategia';
-const source = (run: ImportedRun, file: string) => `${run.folder}/${file}`;
+const strategy = (run: ExperimentRun) => string(run.run.strategy).toUpperCase() || 'Sin estrategia';
+const source = (run: ExperimentRun, file: string) => run.origin.kind === 'api'
+  ? `GET ${run.origin.endpoint}/files/${file}` : `${run.folder}/${file}`;
 
 function EvidenceButton({ run, file, data, location, children = 'Ver evidencia' }: {
-  run: ImportedRun; file: string; data: unknown; location?: string; children?: ReactNode;
+  run: ExperimentRun; file: string; data: unknown; location?: string; children?: ReactNode;
 }) {
   const inspect = useContext(InspectContext);
   return <button className="text-button" onClick={() => inspect({
     title: `${file}${location ? ` · ${location}` : ''}`, source: `${source(run, file)}${location ? ` · ${location}` : ''}`,
-    observedAt: run.importedAt, timeLabel: 'Importado', data,
+    observedAt: run.importedAt, timeLabel: run.origin.kind === 'local' ? 'Importado' : 'Consultado', data,
   })}>{children}</button>;
 }
 
 function EvidenceTable({ label, headings, children }: { label: string; headings: string[]; children: ReactNode }) {
   return <div className="table-wrap experiment-table" role="region" tabIndex={0} aria-label={label}>
-    <table aria-label={label}><thead><tr>{headings.map(heading => <th scope="col" key={heading}>{heading}</th>)}</tr></thead>
+    <table aria-label={label}><thead><tr>{headings.map((heading, index) => <th scope="col" key={index}>{heading}</th>)}</tr></thead>
       <tbody>{children}</tbody></table>
   </div>;
 }
 
-function Conditions({ runs }: { runs: ImportedRun[] }) {
+function Conditions({ runs }: { runs: ExperimentRun[] }) {
   const different = conditions.filter(condition => conditionState(condition, runs) === 'Difiere');
   const unknown = conditions.filter(condition => conditionState(condition, runs) === 'Sin verificar');
   return <section className="sheet experiment-comparison" aria-labelledby="comparison-title">
@@ -52,7 +58,7 @@ function Conditions({ runs }: { runs: ImportedRun[] }) {
             <td><Badge tone={state === 'Difiere' ? 'attention' : state === 'Coincide' ? 'good' : 'neutral'}>{state}</Badge></td>
             {runs.map(run => {
               const value = condition.get(run);
-              return <td key={run.id}>{typeof value === 'object' && value !== null ?
+              return <td key={run.key}>{typeof value === 'object' && value !== null ?
                 <details><summary>{Array.isArray(value) ? `${value.length} registros` : 'Ver perfil'}</summary><pre>{valueText(value)}</pre></details> :
                 <span className={condition.label.startsWith('SHA-256') ? 'experiment-hash' : undefined}>{value == null && condition.label === 'Versión de código' ? 'No registrada' : valueText(value)}</span>}</td>;
             })}</tr>;
@@ -64,118 +70,194 @@ function Conditions({ runs }: { runs: ImportedRun[] }) {
   </section>;
 }
 
-function MetricComparison({ runs }: { runs: ImportedRun[] }) {
+function MetricComparison({ runs }: { runs: ExperimentRun[] }) {
   return <>
     <h3>Métricas exportadas</h3>
+    {runs.map(run => <p className="source-line" key={run.key}>{run.id} · {run.origin.kind === 'api' ? 'API' : 'Local'} · {run.folder} · Lectura: {utc(run.importedAt)}</p>)}
     <p className="muted">Fuente: metrics.json de cada carpeta, con ID verificado contra run.json. Cero es un valor medido; Faltante indica evidencia insuficiente o no disponible.</p>
     <EvidenceTable label="Métricas por corrida" headings={['Métrica', 'Unidad y definición', ...runs.map(run => `${strategy(run)} · ${run.id}`)]}>
       {metrics.map(metric => <tr key={metric.key}>
         <th scope="row">{metric.label}<small>metrics.json · {metric.key}</small></th>
         <td>{metric.unit}<small>{metric.context}</small></td>
-        {runs.map(run => <td className="experiment-number" key={run.id}>{metricValue(run, metric)}</td>)}
+        {runs.map(run => <td className="experiment-number" key={run.key}>{metricValue(run, metric)}</td>)}
       </tr>)}
     </EvidenceTable>
     <p className="muted">Los intentos nativos de E2 y E3 tienen distinta unidad de conteo. La convergencia y la recuperación tienen la resolución y el costo del sondeo. Los duplicados describen el estado al corte.</p>
   </>;
 }
 
+type DetailState = { generation: string; loading: boolean; run?: ExperimentRun; error?: unknown };
+
+function AvailabilityError({ error, retry, previous = false }: { error: unknown; retry: () => void; previous?: boolean }) {
+  const http = error instanceof HttpError ? error : undefined;
+  const messages: Record<string, string> = {
+    experiment_results_not_configured: 'La carpeta de resultados no está configurada en Academic PMS.',
+    experiment_results_unavailable: 'Los resultados del laboratorio no están disponibles. La carpeta no existe o no se puede leer.',
+    experiment_run_not_found: 'La carpeta de esta corrida ya no está disponible.',
+    experiment_evidence_not_found: 'El archivo de evidencia solicitado ya no está disponible.',
+    experiment_evidence_changed: 'El archivo cambió. Recargá la evidencia desde la primera página.',
+    experiment_evidence_too_large: 'El archivo supera el límite de lectura configurado en el servidor.',
+    offline_preview: 'Vite está en modo sin conexión. Podés trabajar con carpetas importadas.',
+    deployment_not_configured: 'Configurá LAB_CONSOLE_ORIGIN y reiniciá Vite para consultar el catálogo del laboratorio.',
+    request_timeout: 'La consulta agotó el tiempo de espera.',
+    network_error: 'No se recibió una respuesta completa de la API.',
+    invalid_response: 'La API respondió, pero los datos recibidos no se pudieron interpretar.',
+  };
+  return <Notice title={previous ? 'No se pudo actualizar. Se conserva una lectura anterior.' : 'Datos no disponibles'} error>
+    <p>{messages[http?.code ?? ''] ?? (http ? `La consulta falló con HTTP ${http.status}.` : error instanceof Error ? error.message : 'No se pudo consultar la evidencia.')}</p>
+    {http && <p className="source-line">{http.source} · Intento: {utc(http.observedAt)}</p>}
+    <button className="text-button" onClick={retry}>Reintentar</button>
+  </Notice>;
+}
+
 export function Experiments() {
-  const [runs, setRuns] = useState<ImportedRun[]>([]);
+  const { version, refresh } = useContext(RefreshContext);
+  const [page, setPage] = useState(1);
+  const catalog = useExperimentCatalog(page, version);
+  const [locals, setLocals] = useState<ExperimentRun[]>([]);
   const [issues, setIssues] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [selection, setSelection] = useState<string[]>([]);
-  const [activeId, setActiveId] = useState('');
+  const [activeKey, setActiveKey] = useState('');
   const [feedback, setFeedback] = useState('');
+  const [details, setDetails] = useState<Record<string, DetailState>>({});
+  const [remoteItems, setRemoteItems] = useState<Record<string, CatalogItem>>({});
   const input = useRef<HTMLInputElement>(null);
-  const active = runs.find(run => run.id === activeId);
+  const generation = `${version}:${catalog.value?.observedAt ?? ''}`;
+  // Keep selected summaries across catalog pages; each selected detail is fetched independently.
+  useEffect(() => {
+    if (catalog.value) setRemoteItems(previous => ({ ...previous, ...Object.fromEntries(catalog.value!.data.items.map(item => [item.key, item])) }));
+  }, [catalog.value]);
+  const needed = JSON.stringify([...new Set([...selection, activeKey])].filter(key => key.startsWith('api:')));
+  const available = JSON.stringify(Object.keys(remoteItems).sort());
+  useEffect(() => {
+    const controller = new AbortController();
+    const keys = JSON.parse(needed) as string[];
+    for (const key of keys) {
+      const item = remoteItems[key];
+      if (!item) continue;
+      setDetails(previous => ({ ...previous, [key]: { generation, loading: true, run: previous[key]?.run } }));
+      loadRemoteRun(item, controller.signal).then(run => {
+        if (!controller.signal.aborted) setDetails(previous => ({ ...previous, [key]: { generation, loading: false, run } }));
+      }, error => {
+        if (!controller.signal.aborted) setDetails(previous => ({ ...previous, [key]: { generation, loading: false, run: previous[key]?.run, error } }));
+      });
+    }
+    return () => controller.abort();
+    // Summary fields do not affect detail addressing; keys and refresh generation do.
+  }, [needed, available, generation]);
+  const resolved = (key: string) => locals.find(run => run.key === key) ?? details[key]?.run;
+  const active = resolved(activeKey);
+  const activeState = details[activeKey];
+  const compared = selection.map(resolved).filter((run): run is ExperimentRun => !!run && !!run.id);
+  const pendingComparison = selection.some(key => key.startsWith('api:') && (!details[key] || details[key].loading || details[key].generation !== generation));
+  const remote = catalog.value?.data.items ?? [];
+  const entries = [...remote.map(item => ({ ...item, origin: 'API', folder: `results/raw/${item.runKey}` })),
+    ...locals.map(run => ({ key: run.key, id: run.id, strategy: string(run.run.strategy), scenario: string(object(run.run.scenario).name),
+      status: string(run.run.status), createdAtUtc: string(run.run.createdAtUtc), sampleCount: Array.isArray(run.run.sample) ? run.run.sample.length : undefined,
+      phaseCount: Array.isArray(run.run.phases) ? run.run.phases.length : undefined, metricsAvailable: !!run.metrics,
+      evidence: [...run.files.values()], issues: run.issues, origin: 'Local', folder: run.folder }))];
   async function importFiles(files: File[]) {
-    setBusy(true);
-    setFeedback('Leyendo run.json y metrics.json…');
+    setBusy(true); setFeedback('Leyendo run.json y metrics.json?');
     try {
       const result = await importFolders(files);
-      const replaced = result.runs.filter(next => runs.some(previous => previous.id === next.id));
-      setIssues([...result.issues, ...replaced.map(run => `${run.id}: se reemplazó la importación anterior por la carpeta recién seleccionada.`)]);
-      setRuns(previous => [...previous.filter(run => !result.runs.some(next => next.id === run.id)), ...result.runs]);
-      setFeedback(`${result.runs.length} corridas importadas. ${result.issues.length} avisos de importación.`);
-      if (result.runs.length) setActiveId(result.runs[0].id);
-    } catch (error) {
-      setIssues([error instanceof Error ? error.message : 'No se pudieron leer los archivos. Volvé a seleccionar la carpeta.']);
-      setFeedback('La importación no se completó.');
-    } finally { setBusy(false); }
+      const replaced = result.runs.filter(next => locals.some(previous => previous.id === next.id));
+      setIssues([...result.issues, ...replaced.map(run => `${run.id}: se reemplazó la importación local anterior.`)]);
+      setLocals(previous => [...previous.filter(run => !result.runs.some(next => next.id === run.id)), ...result.runs]);
+      setFeedback(`${result.runs.length} corridas locales importadas.`);
+      if (result.runs.length) setActiveKey(result.runs[0].key);
+    } catch (error) { setIssues([error instanceof Error ? error.message : 'No se pudieron leer los archivos.']); }
+    finally { setBusy(false); }
   }
   return <div className="experiments">
-    <Heading title="Experimentos" description="Importá corridas del Runner, contrastá sus condiciones y seguí la evidencia hasta cada fase." />
+    <Heading title="Experimentos" description="Consultá corridas del laboratorio, contrastá sus condiciones y seguí la evidencia hasta cada fase." />
     <section className="sheet experiment-import" aria-labelledby="import-title">
-      <div className="section-toolbar"><div><h2 id="import-title">Registro local de corridas</h2>
-        <p>Seleccioná results/raw o una carpeta de corrida. Los archivos permanecen en este navegador.</p></div>
-        <button disabled={busy} onClick={() => input.current?.click()}>{busy ? 'Importando…' : 'Importar carpetas'}</button>
-      </div>
-      <input ref={element => { input.current = element; element?.setAttribute('webkitdirectory', ''); }}
-        className="visually-hidden" type="file" multiple tabIndex={-1} aria-label="Seleccionar carpeta de resultados" disabled={busy}
-        onChange={event => { const files = Array.from(event.currentTarget.files ?? []); event.currentTarget.value = ''; if (files.length) void importFiles(files); }} />
-      <p className="muted">Se leen inicialmente run.json y metrics.json. Observaciones y tráfico se abren a pedido. La selección se pierde al salir de esta pantalla o recargar; Actualizar no relee los archivos. Para renovar la evidencia, importá la carpeta otra vez.</p>
-      <p className="source-line">La procedencia es la carpeta importada, independiente del entorno de APIs indicado en la barra superior. Las horas de evidencia se muestran en UTC.</p>
+      <div className="section-toolbar"><div><h2 id="import-title">Corridas del laboratorio y carpetas locales</h2>
+        <p>El catálogo proviene de Academic PMS. También podés importar results/raw o una carpeta de corrida desde tu equipo.</p></div>
+        <button disabled={busy} onClick={() => input.current?.click()}>{busy ? 'Importando…' : 'Importar carpetas'}</button></div>
+      <input ref={element => { input.current = element; element?.setAttribute('webkitdirectory', ''); }} className="visually-hidden" type="file" multiple tabIndex={-1}
+        aria-label="Seleccionar carpeta de resultados" disabled={busy} onChange={event => {
+          const files = Array.from(event.currentTarget.files ?? []); event.currentTarget.value = ''; if (files.length) void importFiles(files);
+        }} />
+      <p className="muted">Actualizar renueva el catálogo y los detalles de la API. Las importaciones permanecen en el navegador y se pierden al salir de esta pantalla o recargar; para renovarlas, importá otra vez.</p>
+      <p className="source-line">La evidencia es histórica: no describe el estado actual de la base PMS. Cada entrada conserva su procedencia; una importación no reemplaza resultados de la API.</p>
+      {catalog.loading && <p role="status">Consultando corridas del laboratorio…{catalog.value ? ' Se muestra la lectura anterior.' : ''}</p>}
+      {catalog.error != null && <AvailabilityError error={catalog.error} retry={refresh} previous={!!catalog.value} />}
+      {catalog.value && <p className="source-line">{catalog.value.source} ? {catalog.loading || catalog.error ? 'Lectura anterior' : 'Consultado'}: {utc(catalog.value.observedAt)}</p>}
+      {catalog.value?.data.issues.length ? <Notice title="Advertencias del catálogo"><ul>{catalog.value.data.issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul></Notice> : null}
+      {!catalog.loading && !catalog.error && !remote.length && <Notice title="No hay corridas registradas en esta página de la carpeta de resultados." />}
       <p role="status" aria-live="polite">{feedback}</p>
       {issues.length > 0 && <Notice title="Avisos de importación"><ul>{issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul></Notice>}
-      {!runs.length ? <Notice title="Todavía no hay corridas importadas">Usá Importar carpetas. Cada corrida necesita un run.json legible con su ID; los demás archivos pueden faltar.</Notice> : <>
-        <EvidenceTable label="Corridas importadas" headings={['Comparar', 'Corrida y procedencia', 'Estrategia y escenario', 'Estado', 'Muestra / fases', 'Evidencia', 'Inspección']}>
-          {runs.map(run => <tr key={run.id} className={run.id === activeId ? 'experiment-active' : undefined}>
-            <td><input type="checkbox" aria-label={`Comparar ${run.id}`} checked={selection.includes(run.id)} onChange={event =>
-              setSelection(previous => event.target.checked ? [...previous, run.id] : previous.filter(id => id !== run.id))} /></td>
-            <th scope="row"><code className="experiment-id">{run.id}</code><small>{run.folder}</small><small>Creada: {utc(run.run.createdAtUtc)}</small></th>
-            <td><strong>{strategy(run)}</strong><small>{valueText(object(run.run.scenario).name)}</small></td>
-            <td><Badge tone={run.run.status === 'completed' ? 'good' : 'attention'}>{valueText(run.run.status)}</Badge>
-              {(run.issues.length > 0 || (Array.isArray(run.run.collectionErrors) && run.run.collectionErrors.length > 0) || run.run.error != null) ? <small>Revisar evidencia</small> : null}</td>
-            <td>{Array.isArray(run.run.sample) ? run.run.sample.length : 'Faltante'} propiedades<small>{Array.isArray(run.run.phases) ? run.run.phases.length : 'Faltante'} fases registradas</small></td>
-            <td>{evidenceNames.filter(name => run.files.has(name)).length}/{evidenceNames.length} archivos<small>Métricas {run.metrics ? 'vinculadas' : 'no disponibles'}</small></td>
-            <td><button className="secondary" aria-pressed={run.id === activeId} onClick={() => {
-              setActiveId(run.id);
-              requestAnimationFrame(() => {
-                const heading = document.getElementById('run-detail-title');
-                heading?.focus({ preventScroll: true });
-                heading?.scrollIntoView({ block: 'start' });
-              });
-            }}>Inspeccionar</button></td>
-          </tr>)}
-        </EvidenceTable>
-        <div className="section-toolbar"><span>{selection.length} corridas seleccionadas para comparar</span>
-          <button className="text-button" disabled={!selection.length} onClick={() => setSelection([])}>Limpiar comparación</button></div>
-      </>}
+      {entries.length > 0 && <EvidenceTable label="Corridas disponibles" headings={['Comparar', 'Corrida y procedencia', 'Estrategia y escenario', 'Estado', 'Muestra / fases', 'Evidencia', 'Inspección']}>
+        {entries.map(item => <tr key={item.key} className={item.key === activeKey ? 'experiment-active' : undefined}>
+          <td><input type="checkbox" disabled={!item.id} aria-label={`Comparar ${item.id ?? item.folder} (${item.origin})`} checked={selection.includes(item.key)} onChange={event =>
+            setSelection(previous => event.target.checked ? [...previous, item.key] : previous.filter(key => key !== item.key))} /></td>
+          <th scope="row"><code className="experiment-id">{item.id || 'Carpeta sin identidad de corrida'}</code><small><Badge>{item.origin}</Badge> {item.folder}</small><small>Creada: {utc(item.createdAtUtc)}</small></th>
+          <td><strong>{valueText(item.strategy).toUpperCase()}</strong><small>{valueText(item.scenario)}</small></td>
+          <td><Badge tone={item.status === 'completed' ? 'good' : 'attention'}>{valueText(item.status)}</Badge>{item.issues.length > 0 && <small>Revisar evidencia</small>}</td>
+          <td>{item.sampleCount ?? 'Faltante'} propiedades<small>{item.phaseCount ?? 'Faltante'} fases registradas</small></td>
+          <td>{item.evidence.filter(file => file.exists).length}/{evidenceNames.length} archivos<small>Métricas {item.metricsAvailable ? 'vinculadas' : 'no disponibles'}</small></td>
+          <td><button className="secondary" aria-pressed={item.key === activeKey} onClick={() => setActiveKey(item.key)}>Inspeccionar</button></td>
+        </tr>)}
+      </EvidenceTable>}
+      {catalog.value && <nav className="pagination" aria-label="Páginas del catálogo">
+        <button className="secondary" disabled={catalog.loading || catalog.value.data.page <= 1} onClick={() => setPage(catalog.value!.data.page - 1)}>Anterior</button>
+        <span>Página {catalog.value.data.page}</span>
+        <button className="secondary" disabled={catalog.loading || !catalog.value.data.hasMore} onClick={() => setPage(catalog.value!.data.page + 1)}>Siguiente</button>
+      </nav>}
+      <div className="section-toolbar"><span>{selection.length} entradas seleccionadas para comparar</span><button className="text-button" disabled={!selection.length} onClick={() => setSelection([])}>Limpiar comparación</button></div>
     </section>
-    {runs.length > 0 && <Conditions runs={runs.filter(run => selection.includes(run.id))} />}
-    {active && <RunDetail key={`${active.id}:${active.importedAt}`} run={active} />}
+    {pendingComparison && <Notice title="Actualizando evidencia de las corridas seleccionadas">Las lecturas anteriores conservan su fecha de consulta hasta completar la actualización.</Notice>}
+    {selection.filter(key => details[key]?.error != null).map(key => <div key={key} className="experiment-error"><p>{remoteItems[key]?.id ?? key}</p><AvailabilityError error={details[key].error} retry={refresh} previous={!!details[key].run} /></div>)}
+    {compared.some(run => run.origin.kind === 'api' && (details[run.key]?.error || details[run.key]?.loading || details[run.key]?.generation !== generation)) &&
+      <Notice title="La comparación incluye lecturas anteriores">Consultá las fechas y los errores de actualización antes de interpretar los resultados.</Notice>}
+    <Conditions runs={compared} />
+    {activeKey.startsWith('api:') && (!activeState || activeState.loading || activeState.generation !== generation) && <Notice title="Consultando detalle de la corrida…" />}
+    {activeState?.error != null && <AvailabilityError error={activeState.error} retry={refresh} previous={!!activeState.run} />}
+    {active && <RunDetail key={`${active.key}:${active.importedAt}`} run={active} />}
   </div>;
 }
 
-function FileInventory({ run }: { run: ImportedRun }) {
-  function download(file: File) {
-    const url = URL.createObjectURL(file);
-    const link = document.createElement('a');
-    link.href = url; link.download = file.name; link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+function FileInventory({ run }: { run: ExperimentRun }) {
+  const [error, setError] = useState<unknown>();
+  const [downloading, setDownloading] = useState('');
+  const controller = useRef<AbortController | null>(null);
+  const lastDownload = useRef('');
+  useEffect(() => () => controller.current?.abort(), []);
+  async function download(name: string) {
+    controller.current?.abort(); const abort = new AbortController(); controller.current = abort;
+    lastDownload.current = name; setDownloading(name); setError(undefined);
+    try {
+      const blob = await run.access.download(name, abort.signal);
+      if (abort.signal.aborted) return;
+      const url = URL.createObjectURL(blob); const link = document.createElement('a');
+      link.href = url; link.download = name; link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (failure) { if (!abort.signal.aborted) setError(failure); }
+    finally { if (!abort.signal.aborted) setDownloading(''); }
   }
-  return <details className="remote-section"><summary>Archivos y procedencia de la importación</summary>
-    <p className="source-line">{run.folder} · Importada: {utc(run.importedAt)}. No se certifica la integridad de los archivos no leídos.</p>
+  return <details className="remote-section"><summary>Archivos y procedencia de la evidencia</summary>
+    <p className="source-line">{run.folder} · {run.origin.kind === 'local' ? 'Importada' : 'Consultada'}: {utc(run.importedAt)}. La presencia de un archivo no certifica su integridad.</p>
+    {error != null && <AvailabilityError error={error} retry={() => void download(lastDownload.current)} />}
     <EvidenceTable label="Disponibilidad de archivos" headings={['Archivo', 'Disponibilidad', 'Lectura', 'Archivo original']}>
-      {evidenceNames.map(name => {
-        const file = run.files.get(name);
-        return <tr key={name}><th scope="row">{name}</th><td>{file ? file.size ? `${measured(file.size)} bytes` : 'Vacío (0 bytes)' : 'Faltante'}</td>
-          <td>{!file ? 'Sin archivo para leer' : name === 'run.json' ? 'Identidad leída' : name === 'metrics.json' ? run.metrics ? 'JSON leído e ID verificado' : 'Sin métricas utilizables' :
-            name.endsWith('.jsonl') ? 'Bajo demanda, en el detalle inferior' : 'Disponible para descarga; no se usa para recalcular métricas'}</td>
-          <td>{file ? <button className="text-button" onClick={() => download(file)}>Descargar {name}</button> : 'Sin archivo'}</td></tr>;
-      })}
+      {evidenceNames.map(name => { const file = run.files.get(name); return <tr key={name}><th scope="row">{name}</th>
+        <td>{file?.exists ? file.size === 0 ? 'Vacío (0 bytes)' : file.size == null ? 'Tamaño sin registrar' : `${measured(file.size)} bytes` : 'Faltante'}</td>
+        <td>{!file?.exists ? 'Sin archivo para leer' : name === 'run.json' ? 'Identidad leída' : name === 'metrics.json' ? run.metrics ? 'JSON leído e ID verificado' : 'Sin métricas utilizables' :
+          name.endsWith('.jsonl') ? 'Bajo demanda, en el detalle inferior' : 'Disponible para descarga; no se usa para recalcular métricas'}</td>
+        <td>{file?.exists ? <button className="text-button" disabled={!!downloading} onClick={() => void download(name)}>Descargar {name}</button> : 'Sin archivo'}</td></tr>; })}
     </EvidenceTable>
   </details>;
 }
 
-function RunDetail({ run }: { run: ImportedRun }) {
+function RunDetail({ run }: { run: ExperimentRun }) {
   const phases = rows(run.run.phases);
   const faults = rows(run.metrics?.faults);
   const planned = object(run.run.scenario).faults;
   return <section className="sheet experiment-detail" aria-labelledby="run-detail-title">
     <div className="section-toolbar"><h2 id="run-detail-title" tabIndex={-1}>Inspección de corrida · {strategy(run)}</h2>
       <EvidenceButton run={run} file="run.json" data={run.run}>Abrir run.json</EvidenceButton></div>
-    <code className="experiment-id">{run.id}</code>
+    <code className="experiment-id">{run.id || 'Carpeta sin identidad experimental'}</code>
+    {!run.id && <Notice title="Esta carpeta no tiene una identidad experimental legible">Se conserva el inventario y las advertencias. No se puede incluir en una comparación hasta recuperar run.json.</Notice>}
+    <p className="source-line">{run.origin.kind === 'api' ? 'API · Consultado' : 'Local · Importado'}: {utc(run.importedAt)}</p>
     <p className="source-line">{source(run, 'run.json')} · Escenario: {valueText(object(run.run.scenario).name)}</p>
     <Details items={[
       ['Estado registrado', valueText(run.run.status)], ['Inicio de carga (UTC)', utc(run.run.workloadStartedAtUtc)],
@@ -235,56 +317,61 @@ function RunDetail({ run }: { run: ImportedRun }) {
   </section>;
 }
 
-type LazyState = { kind: 'idle' | 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; evidence: LineEvidence };
-function LazyEvidence({ run, name }: { run: ImportedRun; name: 'observations.jsonl' | 'traffic.jsonl' }) {
+type LazyState = { kind: 'idle' | 'loading' } | { kind: 'error'; error: unknown } | { kind: 'ready'; evidence: EvidencePage; readAt: string };
+function LazyEvidence({ run, name }: { run: ExperimentRun; name: 'observations.jsonl' | 'traffic.jsonl' }) {
   const [state, setState] = useState<LazyState>({ kind: 'idle' });
+  const [enabled, setEnabled] = useState(false);
   const [phase, setPhase] = useState('');
   const [destination, setDestination] = useState('');
   const [faultsOnly, setFaultsOnly] = useState(true);
-  const [page, setPage] = useState(0);
-  const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const [afterLine, setAfterLine] = useState(0);
+  const [history, setHistory] = useState<number[]>([]);
+  const [attempt, setAttempt] = useState(0);
+  const revision = useRef<string | undefined>(undefined);
   const file = run.files.get(name);
   const observation = name === 'observations.jsonl';
-  async function load() {
-    if (!file) return;
+  function reset() { setAfterLine(0); setHistory([]); revision.current = undefined; }
+  function retry() { reset(); setEnabled(true); setAttempt(value => value + 1); }
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
     setState({ kind: 'loading' });
-    try {
-      const evidence = await readLines(file);
-      if (mounted.current) setState({ kind: 'ready', evidence });
-    } catch (error) {
-      if (mounted.current) setState({ kind: 'error', message: error instanceof Error ? error.message : 'No se pudo leer el archivo.' });
-    }
-  }
+    run.access.loadPage(name, { afterLine, limit: 50, phase: phase || undefined, destination: destination || undefined,
+      faultsOnly, revision: afterLine > 0 ? revision.current : undefined }, controller.signal).then(evidence => {
+      if (controller.signal.aborted) return;
+      revision.current = evidence.fileRevision;
+      setState({ kind: 'ready', evidence, readAt: new Date().toISOString() });
+    }, error => { if (!controller.signal.aborted) setState({ kind: 'error', error }); });
+    return () => controller.abort();
+  }, [enabled, run, name, phase, destination, faultsOnly, afterLine, attempt]);
   const entries = state.kind === 'ready' ? state.evidence.entries : [];
+  const evidenceRun = state.kind === 'ready' ? { ...run, importedAt: state.readAt } : run;
   const targets = entries.flatMap(entry => rows(entry.data.targets).map((target, index) => ({ ...entry, target, index })));
-  const filteredTargets = targets.filter(entry => (!phase || String(entry.data.phase) === phase) && (!destination || entry.target.destination === destination));
-  const filteredTraffic = entries.filter(entry => (!destination || entry.data.destination === destination) && (!faultsOnly || entry.data.faultId != null));
-  const total = observation ? filteredTargets.length : filteredTraffic.length;
-  const pageCount = Math.max(1, Math.ceil(total / 50));
-  const current = Math.min(page, pageCount - 1);
-  const pageTargets = filteredTargets.slice(current * 50, (current + 1) * 50);
-  const pageTraffic = filteredTraffic.slice(current * 50, (current + 1) * 50);
-  const destinations = [...new Set((observation ? targets.map(entry => entry.target.destination) : entries.map(entry => entry.data.destination)).map(string).filter(Boolean))];
+  const pageTargets = targets.filter(entry => !destination || entry.target.destination === destination);
+  const pageTraffic = entries;
+  const total = observation ? pageTargets.length : pageTraffic.length;
+  const phases = rows(run.run.phases).map(item => String(item.index));
+  const destinations = [...new Set([...rows(run.run.channels).map(item => string(item.code)), 'ota-a', 'ota-b'])].filter(Boolean);
   return <section className="experiment-lazy" aria-label={observation ? 'Observaciones por campo' : 'Tráfico del proxy'}>
     <div className="section-toolbar"><h3>{observation ? 'Observaciones por campo y destino' : 'Tráfico y aplicaciones del proxy'}</h3>
-      <button className="secondary" disabled={!file || state.kind === 'loading' || state.kind === 'ready'} onClick={() => void load()}>
-        {state.kind === 'loading' ? 'Leyendo…' : state.kind === 'ready' ? 'Archivo leído' : `Cargar ${name}`}</button></div>
-    <p className="source-line">{source(run, name)}{file ? ` · ${measured(file.size)} bytes` : ' · Faltante'}</p>
+      <button className="secondary" disabled={!file?.exists || state.kind === 'loading'} onClick={retry}>
+        {state.kind === 'loading' ? 'Leyendo…' : state.kind === 'ready' ? `Recargar ${name}` : `Cargar ${name}`}</button></div>
+    <p className="source-line">{source(run, name)}{file?.exists ? ` · ${measured(file.size)} bytes al consultar el inventario` : ' · Faltante'}</p>
     {observation ? <p className="muted">Coincide y Difiere describen cada campo al sondeo. Sin evaluar no equivale a falso; con un error de lectura se muestra Sin evidencia. El retiro puede dejar campos sin evaluar. Estabilidad de escrituras no implica coincidencia del contenido.</p> :
       <p className="muted">Cada fila es un evento, no una solicitud única. requestId vincula sus eventos; faultId vincula la regla. proxy_response con status 503 acredita la respuesta inyectada. Los totales de aplicaciones provienen de metrics.json.</p>}
-    {!file && <Notice title="Archivo no disponible">Importá nuevamente una carpeta que contenga este archivo para inspeccionar el detalle.</Notice>}
-    {state.kind === 'idle' && file && <p className="muted">Todavía no se leyó el contenido. Usá Cargar para abrir esta evidencia.</p>}
-    {state.kind === 'error' && <Notice title="No se pudo cargar la evidencia" error>{state.message} Podés reintentar la carga.</Notice>}
+    {!file?.exists && <Notice title="Archivo no disponible">Actualizá el catálogo o importá nuevamente la carpeta para renovar el inventario.</Notice>}
+    {state.kind === 'idle' && file?.exists && <p className="muted">Todavía no se leyó el contenido. Usá Cargar para abrir esta evidencia.</p>}
+    {state.kind === 'loading' && <p role="status">Consultando página de evidencia…</p>}
+    {state.kind === 'error' && <AvailabilityError error={state.error} retry={retry} />}
+    {enabled && <div className="filters">
+      {observation && <label>Fase<select value={phase} onChange={event => { reset(); setPhase(event.target.value); }}><option value="">Todas las fases</option>{phases.map(value => <option key={value}>{value}</option>)}</select></label>}
+      <label>Destino<select value={destination} onChange={event => { reset(); setDestination(event.target.value); }}><option value="">Todos los destinos</option>{destinations.map(value => <option key={value}>{value}</option>)}</select></label>
+      {!observation && <label className="experiment-check"><input type="checkbox" checked={faultsOnly} onChange={event => { reset(); setFaultsOnly(event.target.checked); }} />Solo eventos con regla de fallo</label>}
+    </div>}
     {state.kind === 'ready' && <>
-      {state.evidence.issues.length > 0 && <details className="remote-section"><summary>{state.evidence.issues.length} líneas omitidas por formato inválido</summary><ul>{state.evidence.issues.map(issue => <li key={issue}>{issue}</li>)}</ul></details>}
-      <div className="filters">
-        {observation && <label>Fase<select value={phase} onChange={event => { setPhase(event.target.value); setPage(0); }}><option value="">Todas las fases</option>
-          {[...new Set(entries.map(entry => String(entry.data.phase)))].map(value => <option key={value}>{value}</option>)}</select></label>}
-        <label>Destino<select value={destination} onChange={event => { setDestination(event.target.value); setPage(0); }}><option value="">Todos los destinos</option>{destinations.map(value => <option key={value}>{value}</option>)}</select></label>
-        {!observation && <label className="experiment-check"><input type="checkbox" checked={faultsOnly} onChange={event => { setFaultsOnly(event.target.checked); setPage(0); }} />Solo eventos con regla de fallo</label>}
-      </div>
-      <p role="status">{entries.length} registros JSON válidos. {total} filas con estos filtros.</p>
+      <p className="source-line">Página consultada: {utc(state.readAt)} · Revisión de archivo: {state.evidence.fileRevision}</p>
+      {state.evidence.issues.length > 0 && <details className="remote-section"><summary>{state.evidence.issues.length} avisos de lectura</summary><ul>{state.evidence.issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul></details>}
+      <p role="status">{entries.length} registros JSON en esta página. {total} filas de evidencia. Hasta 50 registros por página; cada sondeo puede incluir varios destinos.</p>
       {!total ? <Notice title={entries.length ? 'Sin filas para estos filtros' : 'Sin registros válidos'}>Cambiá los filtros o revisá el archivo y los avisos de lectura.</Notice> : observation ?
         <EvidenceTable label="Sondeos por campo" headings={['Línea / fase', 'Hora destino / sondeo (UTC)', 'Propiedad / destino', 'Ciclo de vida', 'Ficha', 'Precio', 'Disponibilidad', 'Duplicados / coincidencia', 'Estabilidad / PMS', 'Evidencia']}>
           {pageTargets.map(entry => <tr key={`${entry.line}:${entry.index}`}>
@@ -294,7 +381,7 @@ function LazyEvidence({ run, name }: { run: ImportedRun; name: 'observations.jso
             {['lifecycle', 'content', 'price', 'availability'].map(field => <td key={field}><Match value={entry.target[field]} issue={entry.target.issue} /></td>)}
             <td>{measured(entry.target.duplicates)} duplicados<small>Destino: <Match value={entry.target.matchesAll} /></small><small>Sondeo: <Match value={entry.data.matchesAll} /></small></td>
             <td>Escrituras: {valueText(entry.data.writesStable)}<small>PMS: {valueText(entry.data.pmsLifecycleConfirmed)}</small></td>
-            <td><EvidenceButton run={run} file={name} location={`línea ${entry.line}`} data={entry.data} /></td>
+            <td><EvidenceButton run={evidenceRun} file={name} location={`línea ${entry.line}`} data={entry.data} /></td>
           </tr>)}
         </EvidenceTable> : <EvidenceTable label="Eventos del proxy" headings={['Línea / hora UTC', 'Solicitud / evento', 'Destino / método / ruta', 'Regla / respuesta', 'Evidencia']}>
           {pageTraffic.map(entry => <tr key={entry.line}>
@@ -302,14 +389,16 @@ function LazyEvidence({ run, name }: { run: ImportedRun; name: 'observations.jso
             <td>{valueText(entry.data.requestId)}<small>{valueText(entry.data.event)}</small></td>
             <td>{valueText(entry.data.destination)} · {valueText(entry.data.method)}<small className="experiment-path">{valueText(entry.data.path)}</small></td>
             <td>{valueText(entry.data.faultId)}<small>HTTP: {valueText(entry.data.status)}</small></td>
-            <td><EvidenceButton run={run} file={name} location={`línea ${entry.line}`} data={entry.data} /></td>
+            <td><EvidenceButton run={evidenceRun} file={name} location={`línea ${entry.line}`} data={entry.data} /></td>
           </tr>)}
         </EvidenceTable>}
-      {pageCount > 1 && <nav className="pagination" aria-label={`Páginas de ${name}`}>
-        <button className="secondary" disabled={!current} onClick={() => setPage(current - 1)}>Anterior</button>
-        <span>Página {current + 1} de {pageCount} · hasta 50 filas</span>
-        <button className="secondary" disabled={current + 1 >= pageCount} onClick={() => setPage(current + 1)}>Siguiente</button>
-      </nav>}
+      <nav className="pagination" aria-label={`Páginas de ${name}`}>
+        <button className="secondary" disabled={!history.length} onClick={() => { setAfterLine(history.at(-1)!); setHistory(previous => previous.slice(0, -1)); }}>Anterior</button>
+        <span>Página {history.length + 1}</span>
+        <button className="secondary" disabled={!state.evidence.hasMore || state.evidence.nextAfterLine === null} onClick={() => {
+          setHistory(previous => [...previous, afterLine]); setAfterLine(state.evidence.nextAfterLine!);
+        }}>Siguiente</button>
+      </nav>
     </>}
   </section>;
 }

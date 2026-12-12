@@ -349,6 +349,7 @@ pre { margin: 0; background: #edf2f6; padding: 10px; line-height: 1.4; white-spa
 .experiment-detail > code { font-size: .85rem; }
 .experiment-detail h2 { scroll-margin-top: 90px; }
 .experiments .remote-section { min-width: 0; }
+.experiment-error { display: grid; gap: 8px; width: 100%; overflow-wrap: anywhere; }
 .experiments .remote-section > .table-wrap { margin-top: 12px; }
 .experiments .notice ul { padding-left: 20px; margin: 8px 0 0; }
 .experiments .notice li + li { margin-top: 6px; }

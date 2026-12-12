@@ -3,6 +3,7 @@ using AcademicPms.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using AcademicPms.Application.Imports;
 using AcademicPms.Infrastructure.Imports;
+using AcademicPms.Infrastructure.Experiments;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -20,6 +21,8 @@ builder.Services.AddScoped<InsideAirbnbImportService>();
 builder.Services.AddScoped<InsideAirbnbCalendarCsvReader>();
 builder.Services.AddScoped<InsideAirbnbCalendarImportService>();
 builder.Services.AddControllers();
+builder.Services.Configure<ExperimentResultsOptions>(builder.Configuration.GetSection("ExperimentResults"));
+builder.Services.AddSingleton<ExperimentResultsReader>();
 
 var app = builder.Build();
 

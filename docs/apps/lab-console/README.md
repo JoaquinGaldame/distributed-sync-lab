@@ -1,6 +1,6 @@
 # Consola local del laboratorio
 
-La consola permite inspeccionar propiedades, cambios y operaciones de publicación del Academic PMS, y consultar el estado de las OTA simuladas. Los datos de cada fuente se muestran con la hora de consulta en UTC. **Experimentos** importa carpetas del Experiment Runner desde el navegador para comparar condiciones y métricas e inspeccionar fases, fallos y observaciones. [Guía de validación con corridas reales](experimentos-validacion-manual.md).
+La consola permite inspeccionar propiedades, cambios y operaciones de publicación del Academic PMS, y consultar el estado de las OTA simuladas. Los datos de cada fuente se muestran con la hora de consulta en UTC. **Experimentos** consulta automáticamente el catálogo histórico de `results/raw/` mediante Academic PMS y también permite importar carpetas desde el navegador. Ambas fuentes conservan su procedencia y permiten comparar condiciones y métricas e inspeccionar fases, fallos y observaciones. [Configuración y guía de validación](experimentos-validacion-manual.md).
 
 ## Probar solo el frontend
 

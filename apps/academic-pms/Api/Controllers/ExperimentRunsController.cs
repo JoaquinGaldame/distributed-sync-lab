@@ -1,0 +1,55 @@
+using AcademicPms.Application.Experiments;
+using AcademicPms.Infrastructure.Experiments;
+using Microsoft.AspNetCore.Mvc;
+
+namespace AcademicPms.Api.Controllers;
+
+[ApiController]
+[Route("experiments/runs")]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+public sealed class ExperimentRunsController(ExperimentResultsReader reader,
+    ILogger<ExperimentRunsController> logger) : ControllerBase
+{
+    [HttpGet]
+    public Task<IActionResult> List(CancellationToken ct, [FromQuery] int page = 1, [FromQuery] int limit = 50) =>
+        Execute(async () => Ok(await reader.ListAsync(page, limit, ct)));
+
+    [HttpGet("{runKey}")]
+    public Task<IActionResult> Detail(string runKey, CancellationToken ct) =>
+        Execute(async () => Ok(await reader.GetAsync(runKey, ct)));
+
+    [HttpGet("{runKey}/observations")]
+    public Task<IActionResult> Observations(string runKey, CancellationToken ct, [FromQuery] long afterLine = 0,
+        [FromQuery] int limit = 50, [FromQuery] int? phase = null, [FromQuery] string? destination = null,
+        [FromQuery] string? revision = null) => Execute(async () => Ok(await reader.ReadLinesAsync(
+            runKey, "observations.jsonl", afterLine, limit, phase, destination, false, revision, ct)));
+
+    [HttpGet("{runKey}/traffic")]
+    public Task<IActionResult> Traffic(string runKey, CancellationToken ct, [FromQuery] long afterLine = 0,
+        [FromQuery] int limit = 50, [FromQuery] string? destination = null, [FromQuery] bool faultsOnly = false,
+        [FromQuery] string? revision = null) => Execute(async () => Ok(await reader.ReadLinesAsync(
+            runKey, "traffic.jsonl", afterLine, limit, null, destination, faultsOnly, revision, ct)));
+
+    [HttpGet("{runKey}/files/{fileName}")]
+    public Task<IActionResult> Download(string runKey, string fileName) => Execute(() => Task.FromResult<IActionResult>(
+        File(reader.OpenEvidence(runKey, fileName), "application/octet-stream", fileName)));
+
+    private async Task<IActionResult> Execute(Func<Task<IActionResult>> action)
+    {
+        try { return await action(); }
+        catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested) { throw; }
+        catch (ExperimentResultsException error) { return Failure(error.Status, error.Code, error.Message); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(error, "No se pudieron consultar los resultados experimentales");
+            return Failure(503, "experiment_results_unavailable", "Los resultados del laboratorio no están disponibles. Reintentá la consulta.");
+        }
+        catch (Exception error)
+        {
+            logger.LogError(error, "Error consultando los resultados experimentales");
+            return Failure(500, "experiment_results_error", "No se pudieron consultar los resultados experimentales.");
+        }
+    }
+    private ObjectResult Failure(int status, string code, string title) => new(new ProblemDetails
+    { Status = status, Title = title, Extensions = { ["code"] = code } }) { StatusCode = status };
+}
