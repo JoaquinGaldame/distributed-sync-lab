@@ -21,8 +21,20 @@ public sealed class ExperimentRunsController(ExperimentResultsReader reader,
     [HttpGet("{runKey}/observations")]
     public Task<IActionResult> Observations(string runKey, CancellationToken ct, [FromQuery] long afterLine = 0,
         [FromQuery] int limit = 50, [FromQuery] int? phase = null, [FromQuery] string? destination = null,
-        [FromQuery] string? revision = null) => Execute(async () => Ok(await reader.ReadLinesAsync(
-            runKey, "observations.jsonl", afterLine, limit, phase, destination, false, revision, ct)));
+        [FromQuery] string? revision = null, [FromQuery] string? projection = null,
+        [FromQuery] string? propertyId = null, [FromQuery] string state = "all",
+        [FromQuery] bool changesOnly = false, [FromQuery] string? context = null) => Execute(async () =>
+            projection is null ? Ok(await reader.ReadLinesAsync(runKey, "observations.jsonl", afterLine, limit, phase, destination, false, revision, ct)) :
+            Ok(await reader.ReadObservationsAsync(runKey, new(afterLine, limit, phase, destination, propertyId, state, projection, changesOnly, revision, context), ct)));
+
+    [HttpGet("{runKey}/observations/{line:long}")]
+    public Task<IActionResult> ObservationLine(string runKey, long line, CancellationToken ct,
+        [FromQuery] string? revision = null, [FromQuery] int? phase = null,
+        [FromQuery] string? propertyId = null, [FromQuery] string? destination = null,
+        [FromQuery] string state = "all", [FromQuery] int targetAfter = 0,
+        [FromQuery] int targetLimit = 50, [FromQuery] bool raw = false) => Execute(async () =>
+        Ok(await reader.ReadObservationLineAsync(runKey, line, new(Phase: phase, Destination: destination,
+            PropertyId: propertyId, State: state, Revision: revision), targetAfter, targetLimit, raw, ct)));
 
     [HttpGet("{runKey}/traffic")]
     public Task<IActionResult> Traffic(string runKey, CancellationToken ct, [FromQuery] long afterLine = 0,

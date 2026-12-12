@@ -65,13 +65,15 @@ export async function importFolders(files: File[]): Promise<{ runs: ExperimentRu
 }
 
 export type JsonLine = { line: number; data: Row };
-export type LineEvidence = { entries: JsonLine[]; issues: string[] };
+export type LineEvidence = { entries: JsonLine[]; issues: string[]; lineCount: number; invalidLines: number[] };
 
 // Invoked only by the explicit detail action; keep valid lines when a run was interrupted.
 export async function readLines(file: File): Promise<LineEvidence> {
   const entries: JsonLine[] = [];
   const issues: string[] = [];
+  const invalidLines: number[] = [];
   const lines = (await file.text()).split(/\r?\n/);
+  if (lines.at(-1) === '') lines.pop();
   for (let index = 0; index < lines.length; index++) {
     if (!lines[index].trim()) continue;
     try {
@@ -81,8 +83,8 @@ export async function readLines(file: File): Promise<LineEvidence> {
       if (file.name === 'observations.jsonl' && (!Array.isArray(row.targets) || number(row.phase) === undefined)) throw new Error();
       if (file.name === 'traffic.jsonl' && !string(row.event)) throw new Error();
       entries.push({ line: index + 1, data: row });
-    } catch { issues.push(`Línea ${index + 1}: registro inválido o incompleto; se omitió.`); }
+    } catch { invalidLines.push(index + 1); issues.push(`Línea ${index + 1}: registro inválido o incompleto; se omitió.`); }
   }
-  return { entries, issues };
+  return { entries, issues, lineCount: lines.length, invalidLines };
 }
 

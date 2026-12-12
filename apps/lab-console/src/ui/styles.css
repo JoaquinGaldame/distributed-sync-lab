@@ -368,6 +368,24 @@ pre { margin: 0; background: #edf2f6; padding: 10px; line-height: 1.4; white-spa
 .experiment-run-identity .copy { min-width: 0; }
 .experiment-run-identity .copy code { font-size: .92em; overflow-wrap: anywhere; }
 .experiment-lazy .source-line { overflow-wrap: anywhere; }
+.observations { gap: 16px; }
+.observation-filters { display: grid; gap: 6px; }
+.observation-filters .muted { font-size: .8rem; }
+.observation-property-search { min-width: min(240px, 100%); }
+.observation-detail { display: grid; gap: 12px; min-width: 0; padding: 14px; background: #f7f9fc; border-left: 3px solid var(--border); }
+.observation-detail h4 { margin: 0; font-size: 1rem; }
+.observation-detail .details { grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); }
+.observation-detail .experiment-table { max-height: 48vh; }
+.observation-summary-table > table { table-layout: fixed; min-width: 800px; }
+.observation-summary-table > table > thead th:nth-child(1) { width: 23%; }
+.observation-summary-table > table > thead th:nth-child(2) { width: 15%; }
+.observation-summary-table > table > thead th:nth-child(3) { width: 24%; }
+.observation-summary-table > table > thead th:nth-child(4) { width: 23%; }
+.observation-summary-table > table > thead th:nth-child(5) { width: 15%; }
+.observation-located { display: grid; gap: 8px; min-width: 0; }
+.observations .text-button + .text-button { display: block; margin-top: 6px; }
+.observations h3 { scroll-margin-top: calc(var(--lab-toolbar-height, 80px) + 180px); }
+.observations .remote-section > p + p { margin-top: 8px; }
 .experiments .remote-section { min-width: 0; }
 .experiment-error { display: grid; gap: 8px; width: 100%; overflow-wrap: anywhere; }
 .experiments .remote-section > .table-wrap { margin-top: 12px; }

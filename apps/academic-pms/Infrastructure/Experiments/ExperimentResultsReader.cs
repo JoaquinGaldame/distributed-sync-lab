@@ -5,11 +5,12 @@ using Microsoft.Extensions.Options;
 
 namespace AcademicPms.Infrastructure.Experiments;
 
-public sealed class ExperimentResultsReader(IOptions<ExperimentResultsOptions> options,
+public sealed partial class ExperimentResultsReader(IOptions<ExperimentResultsOptions> options,
     ILogger<ExperimentResultsReader> logger)
 {
     private static readonly string[] Names = ["run.json", "metrics.json", "metrics.csv", "phases.csv",
         "operations.csv", "faults.csv", "observations.jsonl", "traffic.jsonl"];
+    private ExperimentResultsOptions ResultsOptions => options.Value;
 
     public async Task<ExperimentCatalogPage> ListAsync(int page, int limit, CancellationToken ct)
     {

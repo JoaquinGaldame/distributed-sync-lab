@@ -1,49 +1,21 @@
-import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Badge, Copy, Details, Heading, InspectContext, ResetInspectContext, Notice, RefreshContext } from '../ui/evidence';
-import { HttpError } from '../api/http';
+import { useContext, useEffect, useRef, useState } from 'react';
+import { Badge, Copy, Details, Heading, ResetInspectContext, Notice, RefreshContext } from '../ui/evidence';
 import { type CatalogItem } from '../api/experiments';
+import { valueText, utc, source, EvidenceButton, EvidenceTable, AvailabilityError } from './experiments/evidence-ui';
+import { Observations } from './experiments/observations';
 import { importFolders } from './experiments/files';
 import { useExperimentCatalog } from './experiments/use-experiment-catalog';
 import { useExperimentDetails } from './experiments/use-experiment-details';
-import { EmptyEvidence, FaultContext, TrafficResponse } from './experiments/evidence-messages';
+import { TrafficEvidence } from './experiments/traffic-evidence';
 import {
   codeVersion, conditions, conditionState, evidenceNames, measured, metricValue, metrics,
-  number, object, rows, string, type ExperimentRun, type EvidencePage,
+  number, object, rows, string, type ExperimentRun,
 } from './experiments/model';
 
-function valueText(value: unknown): string {
-  if (value == null || value === '') return 'Sin registrar';
-  if (typeof value === 'boolean') return value ? 'Sí' : 'No';
-  if (typeof value === 'object') return JSON.stringify(value, null, 2);
-  return String(value);
-}
-function utc(value: unknown): string {
-  return string(value) ? string(value).replace(/\+00:00$/, 'Z') : 'Sin registrar';
-}
 const strategy = (run: ExperimentRun) => string(run.run.strategy).toUpperCase() || 'Sin estrategia';
 const strategyNames: Record<string, string> = { e1: 'Batch', e2: 'Worker Orchestration (RabbitMQ)', e3: 'Event Driven (Kafka)' };
 const strategyLabel = (run: ExperimentRun) => strategyNames[string(run.run.strategy).toLowerCase()]
   ? `${strategy(run)} — ${strategyNames[string(run.run.strategy).toLowerCase()]}` : strategy(run);
-const source = (run: ExperimentRun, file: string) => run.origin.kind === 'api'
-  ? `GET ${run.origin.endpoint}/files/${file}` : `${run.folder}/${file}`;
-
-function EvidenceButton({ run, file, data, location, children = 'Ver evidencia' }: {
-  run: ExperimentRun; file: string; data: unknown; location?: string; children?: ReactNode;
-}) {
-  const inspect = useContext(InspectContext);
-  return <button className="text-button" onClick={() => inspect({
-    title: `${file}${location ? ` · ${location}` : ''}`, source: `${source(run, file)}${location ? ` · ${location}` : ''}`,
-    observedAt: run.importedAt, timeLabel: run.origin.kind === 'local' ? 'Importado' : 'Consultado', data,
-  })}>{children}</button>;
-}
-
-function EvidenceTable({ label, headings, children }: { label: string; headings: string[]; children: ReactNode }) {
-  return <div className="table-wrap experiment-table" role="region" tabIndex={0} aria-label={label}>
-    <table aria-label={label}><thead><tr>{headings.map((heading, index) => <th scope="col" key={index}>{heading}</th>)}</tr></thead>
-      <tbody>{children}</tbody></table>
-  </div>;
-}
-
 function Conditions({ runs }: { runs: ExperimentRun[] }) {
   const different = conditions.filter(condition => conditionState(condition, runs) === 'Difiere');
   const unknown = conditions.filter(condition => conditionState(condition, runs) === 'Sin verificar');
@@ -88,28 +60,6 @@ function MetricComparison({ runs }: { runs: ExperimentRun[] }) {
     </EvidenceTable>
     <p className="muted">Los intentos nativos de E2 y E3 tienen distinta unidad de conteo. La convergencia y la recuperación tienen la resolución y el costo del sondeo. Los duplicados describen el estado al corte.</p>
   </>;
-}
-
-function AvailabilityError({ error, retry, previous = false }: { error: unknown; retry: () => void; previous?: boolean }) {
-  const http = error instanceof HttpError ? error : undefined;
-  const messages: Record<string, string> = {
-    experiment_results_not_configured: 'La carpeta de resultados no está configurada en Academic PMS.',
-    experiment_results_unavailable: 'Los resultados del laboratorio no están disponibles. La carpeta no existe o no se puede leer.',
-    experiment_run_not_found: 'La carpeta de esta corrida ya no está disponible.',
-    experiment_evidence_not_found: 'El archivo de evidencia solicitado ya no está disponible.',
-    experiment_evidence_changed: 'El archivo cambió. Recargá la evidencia desde la primera página.',
-    experiment_evidence_too_large: 'El archivo supera el límite de lectura configurado en el servidor.',
-    offline_preview: 'Vite está en modo sin conexión. Podés trabajar con carpetas importadas.',
-    deployment_not_configured: 'Configurá LAB_CONSOLE_ORIGIN y reiniciá Vite para consultar el catálogo del laboratorio.',
-    request_timeout: 'La consulta agotó el tiempo de espera.',
-    network_error: 'No se recibió una respuesta completa de la API.',
-    invalid_response: 'La API respondió, pero los datos recibidos no se pudieron interpretar.',
-  };
-  return <Notice title={previous ? 'No se pudo actualizar. Se conserva una lectura anterior.' : 'Datos no disponibles'} error>
-    <p>{messages[http?.code ?? ''] ?? (http ? `La consulta falló con HTTP ${http.status}.` : error instanceof Error ? error.message : 'No se pudo consultar la evidencia.')}</p>
-    {http && <p className="source-line">{http.source} · Intento: {utc(http.observedAt)}</p>}
-    <button className="text-button" onClick={retry}>Reintentar</button>
-  </Notice>;
 }
 
 export function Experiments() {
@@ -334,116 +284,7 @@ function RunDetail({ run, backToList, previous }: { run: ExperimentRun; backToLi
           <td>{measured(fault.recoverySeconds)}{number(fault.recoverySeconds) !== undefined ? ' s' : ''}<small>No es el tiempo desde el primer error ni la latencia de la operación.</small></td>
           <td><EvidenceButton run={run} file="metrics.json" location={`faults[${index}]`} data={fault} /></td></tr>)}
       </EvidenceTable>}
-    <LazyEvidence run={run} name="observations.jsonl" />
-    <LazyEvidence run={run} name="traffic.jsonl" />
+    <Observations run={run} />
+    <TrafficEvidence run={run} />
   </section>;
-}
-
-type PageRead = { evidence: EvidencePage; readAt: string; queryKey: string };
-type LazyState = { kind: 'idle' | 'loading' | 'ready' | 'error'; result?: PageRead; error?: unknown };
-function LazyEvidence({ run, name }: { run: ExperimentRun; name: 'observations.jsonl' | 'traffic.jsonl' }) {
-  const [state, setState] = useState<LazyState>({ kind: 'idle' });
-  const [enabled, setEnabled] = useState(false);
-  const [phase, setPhase] = useState('');
-  const [destination, setDestination] = useState('');
-  const [faultsOnly, setFaultsOnly] = useState(false);
-  const [afterLine, setAfterLine] = useState(0);
-  const [history, setHistory] = useState<number[]>([]);
-  const [attempt, setAttempt] = useState(0);
-  const revision = useRef<string | undefined>(undefined);
-  const file = run.files.get(name);
-  const observation = name === 'observations.jsonl';
-  const queryKey = JSON.stringify([name, phase, destination, faultsOnly, afterLine]);
-  function reset() { setAfterLine(0); setHistory([]); revision.current = undefined; }
-  function retry() { reset(); setEnabled(true); setAttempt(value => value + 1); }
-  useEffect(() => {
-    if (!enabled) return;
-    const controller = new AbortController();
-    setState(previous => ({ kind: 'loading', result: previous.result?.queryKey === queryKey ? previous.result : undefined }));
-    run.access.loadPage(name, { afterLine, limit: 50, phase: phase || undefined, destination: destination || undefined,
-      faultsOnly, revision: afterLine > 0 ? revision.current : undefined }, controller.signal).then(evidence => {
-      if (controller.signal.aborted) return;
-      revision.current = evidence.fileRevision;
-      setState({ kind: 'ready', result: { evidence, readAt: new Date().toISOString(), queryKey } });
-    }, error => { if (!controller.signal.aborted) setState(previous => ({ kind: 'error', error,
-      result: previous.result?.queryKey === queryKey ? previous.result : undefined })); });
-    return () => controller.abort();
-  }, [enabled, run, name, phase, destination, faultsOnly, afterLine, attempt, queryKey]);
-  const result = state.result?.queryKey === queryKey ? state.result : undefined;
-  const entries = result?.evidence.entries ?? [];
-  const evidenceRun = result ? { ...run, importedAt: result.readAt } : run;
-  const targets = entries.flatMap(entry => rows(entry.data.targets).map((target, index) => ({ ...entry, target, index })));
-  const pageTargets = targets.filter(entry => !destination || entry.target.destination === destination);
-  const pageTraffic = entries;
-  const total = observation ? pageTargets.length : pageTraffic.length;
-  const phases = rows(run.run.phases).map(item => String(item.index));
-  const destinations = [...new Set([...rows(run.run.channels).map(item => string(item.code)), 'ota-a', 'ota-b'])].filter(Boolean);
-  const pageEndpoint = run.origin.kind === 'api' ? `${run.origin.endpoint}/${observation ? 'observations' : 'traffic'}` : undefined;
-  const continuation = result?.evidence.continuation;
-  const exploratory = continuation === 'scan-limit' || continuation === 'unknown';
-  return <section className="experiment-lazy" aria-label={observation ? 'Observaciones por campo' : 'Tráfico del proxy'}>
-    <div className="section-toolbar"><h3>{observation ? 'Observaciones por campo y destino' : 'Tráfico y aplicaciones del proxy'}</h3>
-      <button className="secondary" disabled={!file?.exists || state.kind === 'loading'} onClick={retry}>
-        {state.kind === 'loading' ? 'Leyendo…' : state.kind === 'ready' ? `Recargar ${name}` : `Cargar ${name}`}</button></div>
-    <p className="source-line">Corrida {run.id || run.folder} <Badge>{run.origin.kind === 'api' ? 'API' : 'Local'}</Badge></p>
-    <details className="remote-section"><summary>Archivo original y consulta: {name}{file?.exists ? ` (${measured(file.size)} bytes en inventario)` : ' (faltante)'}</summary>
-      <p className="source-line">Archivo original: {run.folder}/{name}</p>
-      {pageEndpoint ? <>
-        <p className="source-line">Consulta paginada: GET {pageEndpoint}. Los filtros se envían como parámetros de consulta.</p>
-        <p className="source-line">Descarga original: {source(run, name)}</p>
-      </> : <p className="source-line">Lectura de la carpeta importada, sin consultas HTTP.</p>}
-    </details>
-    {observation ? <p className="muted">Coincide y Difiere describen cada campo al sondeo. Sin evaluar no equivale a falso; con un error de lectura se muestra Sin evidencia. El retiro puede dejar campos sin evaluar. Estabilidad de escrituras no implica coincidencia del contenido.</p> :
-      <p className="muted">Cada fila es un evento, no una solicitud única. requestId vincula sus eventos; faultId vincula la regla. proxy_response con status 503 acredita la respuesta inyectada. Los totales de aplicaciones provienen de metrics.json.</p>}
-    {!file?.exists && <Notice title="Archivo no disponible">Actualizá el catálogo o importá nuevamente la carpeta para renovar el inventario.</Notice>}
-    {file?.exists && file.size === 0 && <Notice title="Archivo vacío">El archivo existe, pero no contiene registros.</Notice>}
-    {state.kind === 'idle' && file?.exists && file.size !== 0 && <p className="muted">Todavía no se leyó el contenido. Usá Cargar para abrir esta evidencia.</p>}
-    {state.kind === 'loading' && <p role="status">Consultando página de evidencia…</p>}
-    {state.kind === 'error' && <AvailabilityError error={state.error} retry={retry} previous={!!result} />}
-    {enabled && <div className="filters">
-      {observation && <label>Fase<select value={phase} onChange={event => { reset(); setPhase(event.target.value); }}><option value="">Todas las fases</option>{phases.map(value => <option key={value}>{value}</option>)}</select></label>}
-      <label>Destino<select value={destination} onChange={event => { reset(); setDestination(event.target.value); }}><option value="">Todos los destinos</option>{destinations.map(value => <option key={value}>{value}</option>)}</select></label>
-      {!observation && <label className="experiment-check"><input type="checkbox" checked={faultsOnly} onChange={event => { reset(); setFaultsOnly(event.target.checked); }} />Solo eventos con regla de fallo</label>}
-    </div>}
-    {enabled && !observation && faultsOnly && <FaultContext run={run} />}
-    {result && <>
-      <p className="source-line">{state.kind !== 'ready' ? 'Lectura anterior' : 'Página consultada'}: {utc(result.readAt)} · Revisión de archivo: {result.evidence.fileRevision}</p>
-      {result.evidence.issues.length > 0 && <details className="remote-section"><summary>Evidencia incompleta: {result.evidence.issues.length} avisos de lectura</summary><ul>{result.evidence.issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul></details>}
-      {result.evidence.scannedLines != null && <p className="muted">Líneas exploradas en esta consulta: {result.evidence.scannedLines}. Registros válidos: {result.evidence.validRecords ?? 'Sin registrar'}. Inválidos: {result.evidence.invalidRecords ?? 'Sin registrar'}. Incluye la búsqueda acotada de continuación.</p>}
-      {continuation === 'scan-limit' && entries.length > 0 && <Notice title="Límite de escaneo alcanzado">Quedan líneas por explorar; no se confirmó otra coincidencia. Continuar exploración conserva la revisión y avanza el cursor físico.</Notice>}
-      {continuation === 'unknown' && entries.length > 0 && <Notice title="Continuación sin verificar">Esta versión del servidor no confirma coincidencias posteriores. Podés continuar explorando.</Notice>}
-      <p role="status">{entries.length} registros JSON en esta página. {total} filas de evidencia. Hasta 50 registros por página; cada sondeo puede incluir varios destinos.</p>
-      {!total ? file?.size === 0 ? null : <EmptyEvidence evidence={result.evidence} filtered={!!phase || !!destination || (!observation && faultsOnly)} /> : observation ?
-        <EvidenceTable label="Sondeos por campo" headings={['Línea / fase', 'Hora destino / sondeo (UTC)', 'Propiedad / destino', 'Ciclo de vida', 'Ficha', 'Precio', 'Disponibilidad', 'Duplicados / coincidencia', 'Estabilidad / PMS', 'Evidencia']}>
-          {pageTargets.map(entry => <tr key={`${entry.line}:${entry.index}`}>
-            <th scope="row">L{entry.line}<small>Fase {valueText(entry.data.phase)}</small></th>
-            <td>{utc(entry.target.atUtc)}<small>Sondeo: {utc(entry.data.atUtc)}</small></td>
-            <td><code>{valueText(entry.target.propertyId)}</code><small>{valueText(entry.target.destination)}</small>{entry.target.issue != null && <small className="field-error">{valueText(entry.target.issue)}</small>}</td>
-            {['lifecycle', 'content', 'price', 'availability'].map(field => <td key={field}><Match value={entry.target[field]} issue={entry.target.issue} /></td>)}
-            <td>{measured(entry.target.duplicates)} duplicados<small>Destino: <Match value={entry.target.matchesAll} /></small><small>Sondeo: <Match value={entry.data.matchesAll} /></small></td>
-            <td>Escrituras: {valueText(entry.data.writesStable)}<small>PMS: {valueText(entry.data.pmsLifecycleConfirmed)}</small></td>
-            <td><EvidenceButton run={evidenceRun} file={name} location={`línea ${entry.line}`} data={entry.data} /></td>
-          </tr>)}
-        </EvidenceTable> : <EvidenceTable label="Eventos del proxy" headings={['Línea / hora UTC', 'Solicitud / evento', 'Destino / método / ruta', 'Regla / respuesta', 'Evidencia']}>
-          {pageTraffic.map(entry => <tr key={entry.line}>
-            <th scope="row">L{entry.line}<small>{utc(entry.data.atUtc)}</small></th>
-            <td>{valueText(entry.data.requestId)}<small>{valueText(entry.data.event)}</small></td>
-            <td>{valueText(entry.data.destination)} · {valueText(entry.data.method)}<small className="experiment-path">{valueText(entry.data.path)}</small></td>
-            <td><TrafficResponse data={entry.data} /></td>
-            <td><EvidenceButton run={evidenceRun} file={name} location={`línea ${entry.line}`} data={entry.data} /></td>
-          </tr>)}
-        </EvidenceTable>}
-      <nav className="pagination" aria-label={`Páginas de ${name}`}>
-        <button className="secondary" disabled={state.kind !== 'ready' || !history.length} onClick={() => { setAfterLine(history.at(-1)!); setHistory(previous => previous.slice(0, -1)); }}>Anterior</button>
-        <span>Página de lectura {history.length + 1}</span>
-        <button className="secondary" disabled={state.kind !== 'ready' || !result.evidence.hasMore || result.evidence.nextAfterLine === null} onClick={() => {
-          setHistory(previous => [...previous, afterLine]); setAfterLine(result.evidence.nextAfterLine!);
-        }}>{exploratory ? 'Continuar exploración' : 'Siguiente'}</button>
-      </nav>
-    </>}
-  </section>;
-}
-
-function Match({ value, issue }: { value: unknown; issue?: unknown }) {
-  return <Badge tone={value === false ? 'attention' : value === true ? 'good' : 'neutral'}>{value === true ? 'Coincide' : value === false ? 'Difiere' : issue != null ? 'Sin evidencia' : 'Sin evaluar'}</Badge>;
 }

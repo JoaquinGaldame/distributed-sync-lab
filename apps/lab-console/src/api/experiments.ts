@@ -76,10 +76,14 @@ export async function evidencePage(runKey: string, name: string, filter: Evidenc
   const path = `${runPath(runKey)}/${name === 'observations.jsonl' ? 'observations' : 'traffic'}${query({
     afterLine: String(filter.afterLine), limit: String(filter.limit), phase: name === 'observations.jsonl' ? filter.phase : undefined,
     destination: filter.destination, faultsOnly: name === 'traffic.jsonl' ? String(filter.faultsOnly ?? false) : undefined, revision: filter.revision,
+    projection: filter.projection, propertyId: filter.propertyId, state: filter.state,
+    changesOnly: filter.changesOnly === undefined ? undefined : String(filter.changesOnly), context: filter.context,
   })}`;
   return (await read('pms', path, value => {
     const data = record(value);
     const entries = array(data.entries).map(entry => { const row = record(entry); return { line: integer(row.line), data: record(row.data) }; });
+    if (filter.projection && entries.some(entry => !entry.data.summary || typeof entry.data.summary !== 'object'))
+      throw new Error('La API no admite los resúmenes de Observaciones. Actualizá Academic PMS y Lab Console.');
     const next = data.nextAfterLine == null ? null : integer(data.nextAfterLine);
     const more = boolean(data.hasMore);
     if ((more && (next === null || next <= filter.afterLine)) || entries.some(entry => entry.line <= filter.afterLine))
@@ -91,7 +95,7 @@ export async function evidencePage(runKey: string, name: string, filter: Evidenc
       continuation: continuation as EvidencePage['continuation'],
       scannedLines: data.scannedLines == null ? undefined : integer(data.scannedLines),
       validRecords: data.validRecords == null ? undefined : integer(data.validRecords),
-      invalidRecords: data.invalidRecords == null ? undefined : integer(data.invalidRecords) };
+      invalidRecords: data.invalidRecords == null ? undefined : integer(data.invalidRecords), nextContext: string(data.nextContext) || undefined };
   }, signal)).data;
 }
 export async function download(runKey: string, name: string, signal: AbortSignal): Promise<Blob> {

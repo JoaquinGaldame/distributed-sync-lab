@@ -1,3 +1,4 @@
+import type { ObservationAccess } from './observations-model';
 export type Row = Record<string, unknown>;
 export const object = (value: unknown): Row => value !== null && typeof value === 'object' && !Array.isArray(value)
   ? value as Row : {};
@@ -12,13 +13,16 @@ export type ExperimentOrigin =
   | { kind: 'api'; runKey: string; endpoint: string };
 export type EvidenceFile = { name: string; exists: boolean; size?: number; revision?: string };
 export type JsonLine = { line: number; data: Row };
-export type EvidenceQuery = { afterLine: number; limit: number; phase?: string; destination?: string; faultsOnly?: boolean; revision?: string };
+export type EvidenceQuery = { afterLine: number; limit: number; phase?: string; destination?: string; faultsOnly?: boolean; revision?: string;
+  projection?: string; propertyId?: string; state?: string; changesOnly?: boolean; context?: string };
 export type EvidencePage = {
   entries: JsonLine[]; issues: string[]; nextAfterLine: number | null; hasMore: boolean; fileRevision: string;
   continuation: 'matches' | 'scan-limit' | 'end' | 'unknown';
   scannedLines?: number; validRecords?: number; invalidRecords?: number;
+  nextContext?: string;
 };
 export type EvidenceAccess = {
+  observations: ObservationAccess;
   loadPage: (name: string, query: EvidenceQuery, signal: AbortSignal) => Promise<EvidencePage>;
   download: (name: string, signal: AbortSignal) => Promise<Blob>;
 };

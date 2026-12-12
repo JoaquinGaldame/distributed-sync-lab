@@ -67,6 +67,9 @@ Desde la consola se usan estos endpoints GET de solo lectura:
 | `?page=1&limit=50` | Resúmenes de carpetas, inventarios y advertencias. |
 | `/{runKey}` | `run`, `metrics`, `evidence` e `issues`. |
 | `/{runKey}/observations?afterLine=0&limit=50` | JSONL con líneas físicas, revisión y siguiente cursor. Admite `phase`, `destination` y `revision`. |
+| `/{runKey}/observations?projection=summary` | Resúmenes sin targets; filtros `phase`, `propertyId`, `destination`, `state`. |
+| `/{runKey}/observations?projection=timeline&propertyId=…` | Evolución de una propiedad; agrega `changesOnly` y contexto de continuación. |
+| `/{runKey}/observations/{line}` | Línea exacta, destinos paginados o sondeo original bajo demanda. |
 | `/{runKey}/traffic?afterLine=0&limit=50` | Igual paginación; admite `destination`, `faultsOnly` y `revision`. |
 | `/{runKey}/files/{fileName}` | Descarga de uno de los ocho archivos admitidos. |
 
@@ -108,12 +111,13 @@ pueden seguir usando `hasMore` y `nextAfterLine`; no distinguen esta situación.
 La nueva interfaz también admite un backend anterior: muestra una continuación
 sin verificar y usa **Continuar exploración**, sin prometer coincidencias.
 
-Local conserva el parseo completo y la caché por importación. Calcula
+El tráfico Local conserva el parseo completo y la caché por importación. Calcula
 `matches`/`end` sobre las coincidencias reales, verifica la revisión local y
 conserva las líneas físicas; no usa MaxScanLines ni presenta contadores de
 escaneo. Sus avisos de registros inválidos abarcan todo el archivo importado,
 mientras los avisos API corresponden al tramo examinado. El procesamiento
-incremental Local pertenece a una etapa posterior.
+incremental Local pertenece a una etapa posterior. Observaciones usa el contrato
+y el presupuesto local acotado documentados en la etapa B.
 
 ## Importar las cuatro corridas
 
@@ -181,7 +185,8 @@ para E2 y E3; no se calcula ranking ni promedio.
 3. En fallos, `disponibilidad-b` debe tener 2 coincidencias y 2 aplicaciones.
    Contrastá con `faults.csv`. La regla filtra `PUT` a OTA B, sufijo
    `/availability`, ventana de 55 a 85 s y `maxHits: 2`.
-4. Pulsá **Cargar observations.jsonl**, filtrá fase 2 y destino `ota-b`.
+4. Pulsá **Cargar observations.jsonl**, elegí fase 2 y destino `ota-b`, y pulsá
+   **Aplicar filtros**. Cada línea aparece una vez; desplegá sus destinos.
    Las líneas 58–61 muestran precio coincidente y disponibilidad diferente.
    La línea 62 ya muestra ambos campos coincidentes. Cambiá a OTA A y
    comprobá que sus campos ya coinciden en la línea 58. Abrí la evidencia
@@ -221,8 +226,8 @@ Usá estas dos corridas existentes, sin ejecutar nuevamente el Runner:
 3. Cargá ambas evidencias de la base. El tráfico comienza sin filtro de
    reglas: debe mostrar eventos. Activá el filtro: debe explicar que no hay
    reglas aplicables y permitir desactivarlo; no debe decir que el archivo es
-   inválido. L50 de observaciones sigue teniendo seis filas, correspondientes
-   a tres propiedades por dos destinos; todavía no se agrupan sondeos.
+   inválido. L50 de observaciones aparece una vez como sondeo principal; al
+   desplegarla se consultan sus seis pares, tres propiedades por dos destinos.
 4. Abrí una evidencia de la base y volvé al listado con la acción del detalle.
    Inspeccioná la corrida con fallo: el inspector anterior debe cerrarse y las
    dos evidencias deben empezar sin cargar, sin filtros ni cursores heredados.
@@ -300,6 +305,205 @@ insuficiente. Los 404/409 upstream de la base siguen siendo códigos originales,
 sin atribuirles inyección. Para cero aplicaciones, usá una copia con reglas
 aplicables y `metrics.json.faults[].applied=0` para todas ellas: el mensaje se
 basa en esas métricas, nunca solamente en una página vacía.
+
+## Etapa B: Observaciones experimentales
+
+### Vistas y trazabilidad
+
+La carga de `observations.jsonl` continúa siendo explícita. **Evolución por
+sondeo** es la vista inicial: una fila principal por línea física, con hora
+del sondeo, fase descriptiva y conteos derivados. **Ver destinos** consulta
+un solo sondeo y pagina sus targets de 50 en 50. Solo hay un sondeo desplegado
+en el listado. Una consulta puntual de **Ir a línea** puede mantenerse abierta
+además: cada detalle tiene su propio límite de 50 targets.
+
+**Evolución por alojamiento** usa el ID PMS de la muestra efectiva. El buscador
+sugiere hasta 20 coincidencias parciales; **Aplicar filtros** exige el ID
+completo y compara texto exacto. No convierte los IDs a Number ni consulta
+el PMS actual. Al cambiar a esta vista se selecciona el primer ID de la muestra
+si no había una selección; Limpiar filtros deja la selección vacía para elegir
+otra propiedad. **Ver evolución** desde un target conserva fase/destino,
+selecciona su ID y restablece estado=Todos y cambios=false para no ocultar
+una posterior coincidencia.
+
+La hora de consulta de página/detalle se presenta aparte de `atUtc` del sondeo
+y de `atUtc` del destino. Los timestamps completos y las fracciones originales
+se conservan. La evolución sigue el orden físico histórico del archivo; las
+comparaciones verifican el orden temporal de las lecturas individuales. Un
+retroceso de hora o timestamp no interpretable se marca como incierto, sin
+deducir una transición. Los cambios de fase establecen una referencia nueva.
+
+**Ver target original** abre en el inspector el target, la línea, su índice
+cuando está disponible y los campos originales del sondeo sin el arreglo
+masivo de targets. El título identifica propiedad y destino. **Ver sondeo
+original** obtiene la línea completa bajo demanda; no sustituye los resúmenes
+por datos de otro origen. La descarga del archivo íntegro continúa disponible
+en el inventario de la corrida.
+
+### Definiciones verificables
+
+Los indicadores de ayuda no modifican `metrics.json` ni los cálculos del Runner.
+La implementación de referencia es `Convergence.cs`, modelos
+`TargetObservation`/`Observation`, y el ciclo de sondeo de `Execution.cs`.
+
+| Indicador | Definición |
+| --- | --- |
+| Propiedades | IDs PMS distintos y presentes entre los targets del sondeo. No es el tamaño de muestra de run.json. |
+| Pares | Cantidad de entradas en targets; un registro por propiedad/destino en una exportación normal. |
+| Problemas de lectura | Targets con `issue` presente y no null. Tienen prioridad sobre matchesAll y no se cuentan como divergencia de datos. |
+| Coincidentes | Sin issue no nulo y `matchesAll=true` registrado. |
+| Divergentes | Sin issue no nulo y `matchesAll=false` registrado. |
+| Sin determinar | Sin issue no nulo y matchesAll ausente, null o no booleano. |
+| Sondeo completo | Conteos de todos los targets originales de esa línea. |
+| Subconjunto filtrado | Conteos de targets que cumplen conjuntamente propiedad, destino y estado. |
+
+El filtro de fase selecciona sondeos; los otros filtros se evalúan sobre el
+mismo target, nunca mediante coincidencias independientes entre targets.
+`matchesAll` global permanece como valor registrado y puede ser false aunque
+todos los targets visibles coincidan: el sondeo completo también depende de
+`unmatchedA`/`unmatchedB`, no solo del destino filtrado.
+
+En campos comparados, true significa Coincide y false Difiere. null con
+`issue` no nulo significa Sin lectura; null sin ese problema significa No
+evaluado, por ejemplo durante retiro. Un campo ausente muestra Falta evidencia,
+y un valor mal formado se indica sin transformarlo en false. Duplicados=0 se
+conserva como cero; null es Sin determinar y ausencia es Falta evidencia.
+`pmsLifecycleConfirmed=null` significa Sin evaluar en este sondeo. La estabilidad
+de escrituras se presenta aparte de la coincidencia. Ninguna de esas señales
+por sí sola acredita el inicio del tramo final estable.
+
+Las transiciones comparan `lifecycle`, `content`, `price`, `availability`,
+`duplicates`, `issue` y `matchesAll` del mismo ID/destino/fase. **Solo cambios
+de estado** incluye también la referencia inicial, el inicio de fase y los
+casos inciertos para conservar contexto; omite únicamente `unchanged`.
+Primero se actualizan los antecedentes y después se filtra por estado/fase:
+filtrar divergencias no convierte registros separados en observaciones
+consecutivas. Para observar la recuperación hay que consultar estado=Todos.
+
+Un registro inválido, una línea vacía o la falta de un target rompe el
+antecedente de lectura. La siguiente observación indica inicio o hueco, sin
+afirmar una degradación. Pares repetidos del mismo ID/destino son ambiguos:
+no se comparan ni multiplican las filas de evolución, se informa su línea y
+se permite auditar mediante Ir a línea. El resto de pares se conserva.
+
+### Contrato nuevo y límites
+
+El endpoint sin `projection` conserva el contrato crudo anterior. La consola
+nueva usa `projection=summary` o `timeline` y requiere reconstruir PMS y consola.
+Las respuestas mantienen `entries`, `issues`, revisión, cursores, contadores
+de lectura y `continuation` de la etapa A. Cada `entries[].data` contiene los
+campos globales originales más `summary` y `visible`, ambos derivados. Summary
+omite `targets`; timeline agrega hasta dos targets por sondeo (un alojamiento,
+OTA A/OTA B), `changes` y `ambiguousPairs`.
+
+Parámetros adicionales:
+
+- `propertyId`: ID textual exacto.
+- `state`: `all`, `matching`, `different` o `reading-error`.
+- `changesOnly`: significativo en timeline.
+- `context`: contexto opaco devuelto como `nextContext` en la página anterior.
+
+Timeline exige propertyId y, para afterLine>0, exige el contexto correspondiente.
+En la API es un token firmado, ligado a carpeta, revisión, propiedad y cursor;
+mantiene los antecedentes de como máximo dos destinos, sin índices persistentes.
+El token transporta referencias, estado y huellas de los siete campos comparados,
+sin incluir targets completos; su tamaño no crece con la muestra ni el historial.
+No se actualiza con la coincidencia adelantada que se reservará a la página
+siguiente. Sirve también cuando MaxScanLines produce páginas exploratorias
+vacías. Reiniciar el proceso invalida sus firmas: devuelve 409
+`experiment_observation_context_changed` y se recarga desde el inicio.
+No está preparado para réplicas sin afinidad; queda para la etapa D.
+
+Los filtros operan antes del límite de resultados y se conserva la revisión
+al avanzar y retroceder. La API mantiene MaxJsonlBytes y MaxScanLines. Local
+mantiene el parseo completo y la caché por importación, con un límite de
+128 MiB para Observaciones y hasta 10000 líneas nuevas exploradas por consulta.
+Sus tokens son internos a esa importación. Puede tener el archivo completo
+en memoria aunque renderice únicamente resúmenes/destinos acotados.
+
+`GET /observations/{line}` devuelve `kind=valid|invalid|empty|missing`, revisión,
+`data`, `totalTargets`, `targetAfter`, `hasMoreTargets` y `excluded`. Admite los
+filtros anteriores, `revision`, `targetAfter`, `targetLimit` (máximo 100; UI 50)
+y `raw=true`. El modo normal devuelve solo los targets de esa página y sus
+índices originales; raw devuelve el sondeo original completo. Una línea
+inválida o vacía puede devolver `rawText`. Una línea excluida permite
+**Consultar esta línea sin filtros**, sin cambiar los filtros del listado.
+
+La búsqueda de línea, los detalles y las páginas reabren el archivo y releen
+el prefijo para posicionarse. No hay índices ni acceso aleatorio por offsets.
+El tamaño del archivo limita ese trabajo; cancelación y timeout siguen
+aplicándose. Cada sondeo se parsea completo en servidor para resumirlo.
+Abrir explícitamente el JSON original puede producir una respuesta y un
+inspector grandes; la lista y los detalles normales evitan esa transferencia.
+Workers, índices, streaming Local y mayores optimizaciones son trabajo de D.
+
+### Validación con las dos corridas reales
+
+1. Inspeccioná E2 base y cargá Observaciones. Debe iniciar en Evolución por
+   sondeo y mostrar L1–L50, una fila principal por línea. La revisión y hora de
+   consulta deben estar separadas de la hora histórica. Avanzar completa 99
+   sondeos; sus conteos suman 594 targets.
+2. En **Ir a línea**, consultá 50 desde cualquier página. Debe indicar
+   `4 · Actualización de disponibilidad` con nombre técnico `availability`
+   accesible en la fase, tres propiedades, seis pares y coincidencia global.
+   Desplegá: seis destinos, IDs exactos `1024889841859108610`,
+   `1028357574119555600`, `1114603945061315090` y sus horas/IDs externos.
+   Abrí el sondeo y un target en el inspector y contrastá con el JSONL.
+3. Buscá parte del segundo ID, aplicá el ID completo y elegí Evolución por
+   alojamiento. Comprobá ambos destinos y después solo OTA A. Ninguna consulta
+   debe usar el estado actual de `/properties`. Limpiar filtros debe volver
+   al inicio y requerir elegir un alojamiento en la vista por alojamiento.
+4. Inspeccioná E2 con fallo. La evidencia anterior debe cerrarse y el archivo
+   debe comenzar sin cargar. Cargalo: 146 sondeos y 292 targets en total.
+   Elegí `2 · Actualización de calendario`, OTA B y Solo discrepancias; pulsá
+   Aplicar filtros. Deben aparecer L58–L61, aunque estaban fuera de la primera
+   página sin filtros. No debe confundirse calendar con availability.
+5. Consultá L58 y L62 mediante Ir a línea con esos filtros. L58 debe mostrar
+   precio coincidente y disponibilidad diferente en OTA B; L62 debe informar
+   exclusión por filtros y permitir abrirla sin filtros. Ese acceso puntual
+   conserva el filtro de discrepancias del listado.
+6. Desde un target de OTA B en L58 pulsá Ver evolución. Debe seleccionar
+   `1024889841859108610`, conservar fase/destino y habilitar Todos los estados.
+   L58–L61 divergen y L62 coincide. Activá Solo cambios y aplicá: L58 aparece
+   como referencia de fase y L62 como divergencia a coincidencia, antecedente
+   L61, con disponibilidad/resultado entre los cambios. No presentar una
+   causalidad automática ni confundirlo con la recuperación oficial exportada.
+7. Probá state=Todos, límite 1 mediante API y repetí las páginas de evolución.
+   L62 debe conservar el antecedente de L61 aunque ambas estén en páginas
+   diferentes. Seguí siempre nextAfterLine, fileRevision y nextContext.
+   Usá MaxScanLines=3 en una instancia de validación para comprobar continuidad
+   también entre respuestas `scan-limit`, sin duplicar ni perder registros.
+8. Compará API y Local para las mismas consultas y líneas; los tokens internos
+   y algunos cursores pueden ser diferentes, pero los targets, estados,
+   transiciones y números de línea deben corresponder al mismo original.
+9. En copias temporales fuera de results/raw, probá línea inexistente, vacía,
+   JSON truncado, campo ausente y valores null durante retiro. Insertá un
+   registro inválido entre dos lecturas: no debe inventarse una transición a
+   través del hueco. Probá timestamps no interpretables o regresivos y un par
+   repetido: se comunica incertidumbre y se conserva acceso al original.
+10. Comprobá con una copia de muchos targets que el listado recibe resúmenes
+    sin el arreglo de destinos, y que solo se consultan 50 targets al abrir
+    un detalle. El botón Más destinos debe conservar índices originales.
+    No requiere ejecutar campañas ni modificar originales.
+11. Repetí comparación/inspección, reemplazo de importación, errores, regreso
+    al listado, teclado, inspector y ancho de 320 px de la etapa A. Tráfico
+    conserva su tabla por eventos, filtro y continuación anteriores.
+
+Ejemplos de GET, después de reconstruir ambos servicios:
+
+```powershell
+$run = 'sync-run-fa8b5fa94fed437991b41eaa24f57316'
+$base = "http://127.0.0.1:5080/experiments/runs/$run/observations"
+Invoke-RestMethod "$base`?projection=summary&phase=2&destination=ota-b&propertyId=1024889841859108610&state=different"
+Invoke-RestMethod "$base/58?targetLimit=50"
+$page = Invoke-RestMethod "$base`?projection=timeline&propertyId=1024889841859108610&phase=2&destination=ota-b&changesOnly=true&limit=1"
+$context = [uri]::EscapeDataString($page.nextContext)
+$revision = [uri]::EscapeDataString($page.fileRevision)
+Invoke-RestMethod "$base`?projection=timeline&propertyId=1024889841859108610&phase=2&destination=ota-b&changesOnly=true&limit=1&afterLine=$($page.nextAfterLine)&revision=$revision&context=$context"
+```
+
+El gateway equivalente usa `http://127.0.0.1:5173/api/pms` como prefijo. No se
+ejecutaron estos comandos, builds ni tests durante esta implementación.
 
 ## Evidencia incompleta e inconsistente
 

@@ -1,9 +1,18 @@
 import { detail, download, evidencePage, remoteKey, runPath, type CatalogItem } from '../../api/experiments';
-import { object, rows, string, type EvidenceAccess, type ExperimentRun, type JsonLine } from './model';
+import { observationLine } from '../../api/observation-lines';
+import { localObservations } from './local-observations';
+import type { LineEvidence } from './files';
+import { object, rows, string, type EvidenceAccess, type ExperimentRun } from './model';
 
-export function localAccess(files: Map<string, File>, readLines: (file: File) => Promise<{ entries: JsonLine[]; issues: string[] }>): EvidenceAccess {
+export function localAccess(files: Map<string, File>, readLines: (file: File) => Promise<LineEvidence>): EvidenceAccess {
   const cache = new Map<string, ReturnType<typeof readLines>>();
   return {
+    observations: localObservations(files.get('observations.jsonl'), () => {
+      const file = files.get('observations.jsonl');
+      if (!file) return Promise.reject(new Error('Archivo no disponible.'));
+      if (!cache.has(file.name)) cache.set(file.name, readLines(file).catch(error => { cache.delete(file.name); throw error; }));
+      return cache.get(file.name)!;
+    }),
     async loadPage(name, filter, signal) {
       const file = files.get(name);
       if (!file) throw new Error('El archivo no está disponible en la carpeta importada.');
@@ -37,5 +46,7 @@ export async function loadRemoteRun(item: CatalogItem, signal: AbortSignal): Pro
     importedAt: read.observedAt, origin: { kind: 'api', runKey: item.runKey, endpoint: `/api/pms${runPath(item.runKey)}` },
     run: object(data.run), metrics: data.metrics ?? undefined, issues: data.issues,
     files: new Map(data.evidence.map(file => [file.name, file])),
-    access: { loadPage: (name, filter, abort) => evidencePage(item.runKey, name, filter, abort), download: (name, abort) => download(item.runKey, name, abort) } };
+    access: { observations: { page: (q, abort) => evidencePage(item.runKey, 'observations.jsonl', q, abort),
+      line: (line, q, abort) => observationLine(item.runKey, line, q, abort) },
+      loadPage: (name, filter, abort) => evidencePage(item.runKey, name, filter, abort), download: (name, abort) => download(item.runKey, name, abort) } };
 }
