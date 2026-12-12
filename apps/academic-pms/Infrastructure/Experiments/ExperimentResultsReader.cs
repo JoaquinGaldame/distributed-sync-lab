@@ -85,8 +85,10 @@ public sealed class ExperimentResultsReader(IOptions<ExperimentResultsOptions> o
         using var reader = new StreamReader(Open(path));
         long physical = 0;
         var scanned = 0;
+        var valid = 0;
         var eof = false;
-        while (entries.Count < limit && scanned < Math.Max(1, options.Value.MaxScanLines))
+        var confirmedMatch = false;
+        while (scanned < Math.Max(1, options.Value.MaxScanLines))
         {
             ct.ThrowIfCancellationRequested();
             var line = await reader.ReadLineAsync(ct);
@@ -103,14 +105,20 @@ public sealed class ExperimentResultsReader(IOptions<ExperimentResultsOptions> o
                     (name == "observations.jsonl" && (Property(row, "targets")?.ValueKind != JsonValueKind.Array ||
                         Property(row, "phase")?.ValueKind != JsonValueKind.Number)) ||
                     (name == "traffic.jsonl" && Text(row, "event") is null)) throw new JsonException();
+                bool matches;
                 if (name == "observations.jsonl")
                 {
-                    if (phase.HasValue && Property(row, "phase")?.GetInt32() != phase) continue;
-                    if (destination is not null && !row.GetProperty("targets").EnumerateArray()
-                        .Any(target => Text(target, "destination") == destination)) continue;
+                    matches = (!phase.HasValue || Property(row, "phase")?.GetInt32() == phase) &&
+                        (destination is null || row.GetProperty("targets").EnumerateArray()
+                            .Any(target => Text(target, "destination") == destination));
                 }
-                else if ((destination is not null && Text(row, "destination") != destination) ||
-                         (faultsOnly && Text(row, "faultId") is null)) continue;
+                else matches = (destination is null || Text(row, "destination") == destination) &&
+                    (!faultsOnly || Text(row, "faultId") is not null);
+                valid++;
+                if (!matches) continue;
+                // Confirm one additional match within the same scan budget. Leave it
+                // before the cursor so the next page returns it, including its line.
+                if (entries.Count == limit) { confirmedMatch = true; break; }
                 entries.Add(new(physical, row.Clone()));
             }
             catch (Exception error) when (error is JsonException or FormatException or InvalidOperationException)
@@ -118,11 +126,14 @@ public sealed class ExperimentResultsReader(IOptions<ExperimentResultsOptions> o
                 issues.Add(new(name, "invalid_line", "Registro inválido o incompleto; se omitió.", physical));
             }
         }
-        // Look ahead asynchronously; the next request reopens the file at the
-        // returned physical-line cursor, so this does not consume its first row.
-        var more = !eof && (await reader.ReadLineAsync(ct)) is not null;
+        // A physical line beyond the budget is only unexplored evidence, not a
+        // confirmed filtered result. The peek is not parsed or advanced past.
+        if (!confirmedMatch && !eof) eof = (await reader.ReadLineAsync(ct)) is null;
+        var continuation = confirmedMatch ? "matches" : eof ? "end" : "scan-limit";
+        var cursor = confirmedMatch ? physical - 1 : physical;
         if (Stamp(path).Revision != before.Revision) throw Changed();
-        return new(entries.ToArray(), issues.ToArray(), more ? physical : null, more, before.Revision);
+        return new(entries.ToArray(), issues.ToArray(), continuation != "end" ? cursor : null,
+            continuation != "end", before.Revision, continuation, scanned, valid, issues.Count);
     }
 
     public Stream OpenEvidence(string runKey, string name) => Open(EvidencePath(runKey, name));

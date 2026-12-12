@@ -84,7 +84,14 @@ export async function evidencePage(runKey: string, name: string, filter: Evidenc
     const more = boolean(data.hasMore);
     if ((more && (next === null || next <= filter.afterLine)) || entries.some(entry => entry.line <= filter.afterLine))
       throw new Error('El cursor de evidencia es inválido.');
-    return { entries, issues: issues(data.issues), nextAfterLine: next, hasMore: more, fileRevision: text(data.fileRevision) };
+    const continuation = data.continuation === undefined ? (more ? 'unknown' : 'end') : text(data.continuation);
+    if (!['matches', 'scan-limit', 'end', 'unknown'].includes(continuation) ||
+      (continuation === 'end') !== !more) throw new Error('La continuación de evidencia es inválida.');
+    return { entries, issues: issues(data.issues), nextAfterLine: next, hasMore: more, fileRevision: text(data.fileRevision),
+      continuation: continuation as EvidencePage['continuation'],
+      scannedLines: data.scannedLines == null ? undefined : integer(data.scannedLines),
+      validRecords: data.validRecords == null ? undefined : integer(data.validRecords),
+      invalidRecords: data.invalidRecords == null ? undefined : integer(data.invalidRecords) };
   }, signal)).data;
 }
 export async function download(runKey: string, name: string, signal: AbortSignal): Promise<Blob> {

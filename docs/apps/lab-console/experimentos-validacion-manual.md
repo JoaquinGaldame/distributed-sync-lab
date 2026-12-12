@@ -29,12 +29,13 @@ el frontend con `npm run build`, luego `npm run preview` y abrí
 En Compose, desde la raíz y en tu proyecto habitual:
 
 ```powershell
-docker compose --profile console up -d --build academic-pms lab-console
+docker compose --profile console build academic-pms lab-console
+docker compose --profile console up -d --no-deps academic-pms lab-console
 ```
 
 Abrí `http://127.0.0.1:5173/experimentos`, o el puerto definido en
-`LAB_CONSOLE_PORT`. Este comando puede iniciar las dependencias existentes de
-la consola. Si usás un nombre de proyecto o archivos Compose adicionales,
+`LAB_CONSOLE_PORT`. Estos comandos reconstruyen y recrean únicamente los dos
+servicios modificados; sus dependencias deben estar disponibles. Si usás un nombre de proyecto o archivos Compose adicionales,
 conservá los mismos argumentos de tu despliegue. Compose monta `./results/raw`
 en `/app/results/raw` con acceso de solo lectura y configura
 `ExperimentResults__RootPath` en Academic PMS. La carpeta del host debe existir;
@@ -43,9 +44,10 @@ el montaje no crea una carpeta vacía automáticamente.
 Para ejecutar Academic PMS directamente, configurá `ExperimentResults__RootPath`
 con la ruta absoluta de `results/raw` antes de arrancarlo. Si falta esa variable,
 los endpoints de experimentos devuelven 503 sin impedir que el PMS arranque.
-Los límites opcionales de configuración son `MaxJsonBytes` (8 MiB por JSON),
-`MaxJsonlBytes` (128 MiB por JSONL) y `MaxScanLines` (10000 líneas nuevas por
-página). El lector no sigue enlaces de carpetas o archivos bajo la raíz.
+Los límites opcionales de configuración bajo `ExperimentResults` son
+`MaxJsonBytes` (8 MiB por JSON), `MaxJsonlBytes` (128 MiB por JSONL) y
+`MaxScanLines` (10000 líneas nuevas por consulta, incluida la búsqueda de
+continuación). El lector no sigue enlaces de carpetas o archivos bajo la raíz.
 
 Para validar exclusivamente las importaciones, definí
 `LAB_CONSOLE_OFFLINE=1` y reiniciá Vite. Se informa que el catálogo está sin
@@ -76,10 +78,42 @@ o con ID diferente quedan excluidas, sin perder el inventario.
 
 Los filtros de JSONL se aplican antes de paginar. Cada página contiene hasta
 50 registros JSON, no necesariamente 50 filas de destino. No se informa un
-total sin recorrer todo el archivo. Al alcanzar el límite de líneas exploradas
-puede haber una página vacía con un siguiente cursor. Las revisiones de tamaño
-y modificación detectan cambios entre páginas (409); no certifican una
-exportación atómica. **Recargar** reinicia desde la primera página.
+total sin recorrer todo el archivo. Las revisiones de tamaño y modificación
+detectan cambios entre páginas (409); no certifican una exportación atómica.
+**Recargar** reinicia desde la primera página y conserva los filtros.
+
+La respuesta JSONL agrega los campos `continuation`, `scannedLines`,
+`validRecords` e `invalidRecords`. Conserva los campos anteriores:
+`hasMore` significa que se puede continuar y `nextAfterLine` es un cursor
+físico exclusivo. La continuación distingue:
+
+| `continuation` | Significado | Acción de interfaz |
+| --- | --- | --- |
+| `matches` | Se confirmó otra coincidencia dentro del presupuesto. | Siguiente. |
+| `scan-limit` | Se alcanzó MaxScanLines y quedan líneas sin explorar; no se confirmó otra coincidencia. | Continuar exploración, con aviso. |
+| `end` | Se llegó al final sin otra coincidencia. | Sin continuación; `hasMore=false`, cursor null. |
+
+El lector busca como máximo una coincidencia adicional, dentro del mismo
+presupuesto de escaneo, sin incluirla en `entries`. El cursor queda antes de
+esa coincidencia para no perderla en la próxima consulta. Los contadores
+describen el tramo examinado, incluida esa comprobación; no son totales del
+archivo ni métricas experimentales. Un vistazo físico de una línea permite
+detectar EOF, pero no se interpreta fuera del presupuesto. Las líneas previas
+al cursor se releen para posicionarse: todavía no hay índices.
+
+Una consulta con `scan-limit` puede no tener resultados: se informa búsqueda
+incompleta y no se ofrece como una página con coincidencias confirmadas.
+Continuar avanza el cursor sin cambiar la revisión. Los clientes antiguos
+pueden seguir usando `hasMore` y `nextAfterLine`; no distinguen esta situación.
+La nueva interfaz también admite un backend anterior: muestra una continuación
+sin verificar y usa **Continuar exploración**, sin prometer coincidencias.
+
+Local conserva el parseo completo y la caché por importación. Calcula
+`matches`/`end` sobre las coincidencias reales, verifica la revisión local y
+conserva las líneas físicas; no usa MaxScanLines ni presenta contadores de
+escaneo. Sus avisos de registros inválidos abarcan todo el archivo importado,
+mientras los avisos API corresponden al tramo examinado. El procesamiento
+incremental Local pertenece a una etapa posterior.
 
 ## Importar las cuatro corridas
 
@@ -152,7 +186,8 @@ para E2 y E3; no se calcula ranking ni promedio.
    La línea 62 ya muestra ambos campos coincidentes. Cambiá a OTA A y
    comprobá que sus campos ya coinciden en la línea 58. Abrí la evidencia
    de cada fila y contrastá los números de línea con el archivo original.
-5. Pulsá **Cargar traffic.jsonl**. Con el filtro de regla activo, buscá
+5. Pulsá **Cargar traffic.jsonl** y activá **Solo eventos con regla de fallo**
+   (inicialmente desactivado). Con el filtro activo, buscá
    `proxy_response` con status 503 a `21:30:40.0118852Z` y
    `21:30:42.2304688Z`. `requestId` permite seguir el resto de eventos de
    cada solicitud. No se cuentan filas de tráfico como aplicaciones únicas.
@@ -162,6 +197,109 @@ para E2 y E3; no se calcula ranking ni promedio.
    **0,0816764 s** desde `21:31:04.730866Z`, al terminar la ventana de fallo,
    hasta `21:31:04.8125424Z`. La coincidencia de campos fue observada antes,
    a `21:30:44.8105597Z` en B.
+
+## Etapa A: contexto, selección y continuación
+
+Usá estas dos corridas existentes, sin ejecutar nuevamente el Runner:
+
+| Corrida | Propiedades / fases | Sondeos / eventos | Bytes observations / traffic |
+| --- | --- | --- | --- |
+| `sync-run-7c530a851fb34d42909213424ad45492` | 3 / 8 | 99 / 1992 | 167648 / 395316 |
+| `sync-run-fa8b5fa94fed437991b41eaa24f57316` | 1 / 2 | 146 / 306 | 102052 / 60765 |
+
+1. Pulsá **Inspeccionar** en la base. La fila queda marcada y el foco pasa a
+   la región de inspección, que permanece montada durante la carga y ante un
+   error. El encabezado identifica **E2 — Worker Orchestration (RabbitMQ)**,
+   escenario `ciclo-de-publicacion`, ID copiable, API, estado y muestra/fases.
+   Las otras estrategias se nombran **E1 — Batch** y **E3 — Event Driven (Kafka)**,
+   exclusivamente a partir de `run.json.strategy`.
+2. Desplazate hasta observaciones y tráfico: la cabecera permanece visible
+   bajo la barra superior. Probá también ancho de 320 px, zoom y el inspector
+   abierto. No debe tapar la barra superior; la identidad puede envolver sus
+   líneas. Cada sección identifica corrida/procedencia y separa la ruta del
+   archivo original, el endpoint paginado y el de descarga.
+3. Cargá ambas evidencias de la base. El tráfico comienza sin filtro de
+   reglas: debe mostrar eventos. Activá el filtro: debe explicar que no hay
+   reglas aplicables y permitir desactivarlo; no debe decir que el archivo es
+   inválido. L50 de observaciones sigue teniendo seis filas, correspondientes
+   a tres propiedades por dos destinos; todavía no se agrupan sondeos.
+4. Abrí una evidencia de la base y volvé al listado con la acción del detalle.
+   Inspeccioná la corrida con fallo: el inspector anterior debe cerrarse y las
+   dos evidencias deben empezar sin cargar, sin filtros ni cursores heredados.
+   El encabezado ahora identifica `validacion-e2-disponibilidad-503`, 1 propiedad
+   y 2 fases. Usá teclado y comprobá Escape al abrir una nueva evidencia.
+5. Cargá observaciones, filtrá fase 2/OTA B y verificá L58–L61 divergentes y
+   L62 coincidente. Cargá tráfico y activá el filtro de reglas: seis eventos,
+   requests 46 y 61, con 503 únicamente en L182 y L241. Los ingress/finish
+   indican HTTP **No aplica**; las respuestas indican su código original.
+   El filtro no convierte seis eventos en seis aplicaciones.
+6. Con filtros y páginas avanzadas en ambas tablas, agregá otra corrida a
+   Comparar, quitala y pulsá **Limpiar comparación**. Deben permanecer la
+   corrida, procedencia, filas, filtros, páginas y revisión. En Network no
+   deben repetirse los GET del detalle activo ni los JSONL por esos cambios.
+   Comparar tampoco desplaza ni vuelve a enfocar la inspección.
+7. Pulsá **Actualizar**: renueva los detalles remotos y el catálogo; al recibir
+   un detalle nuevo reinicia la evidencia bajo demanda. Si falla el detalle,
+   conserva la lectura anterior con su fecha y aviso. No renueva archivos
+   locales. Para un JSONL ya cargado en su primera página, bloqueá solo su
+   endpoint y pulsá Recargar: conserva esa página con aviso de lectura anterior.
+   Cambiar filtros o reiniciar desde una página posterior no muestra registros
+   de la consulta anterior como si pertenecieran a la nueva.
+8. Importá la misma corrida mediante Local y alterná con API: la identidad
+   experimental puede coincidir, pero la procedencia y el inspector se
+   reinician. Reemplazá la importación local mientras tiene evidencia abierta:
+   no debe conservar JSON de la importación anterior. Local no hace GET JSONL.
+9. Volvé al listado y alterná selecciones con solicitudes demoradas usando
+   las herramientas del navegador. Una respuesta anterior no debe reemplazar
+   la nueva selección. Bloquear un detalle debe dejar una región identificada,
+   con el error, reintento y regreso al listado; sin scroll nuevo al comparar,
+   modificar filtros o actualizar.
+
+Consultas de continuación sobre la corrida con fallo, después de reconstruir
+los servicios modificados. Ejecutalas directamente contra PMS; para comprobar
+el gateway reemplazá el prefijo por `http://127.0.0.1:5173/api/pms`:
+
+```powershell
+$run = 'sync-run-fa8b5fa94fed437991b41eaa24f57316'
+$base = "http://127.0.0.1:5080/experiments/runs/$run"
+Invoke-RestMethod "$base/traffic?faultsOnly=true&limit=3&afterLine=183"
+Invoke-RestMethod "$base/traffic?faultsOnly=true&limit=6"
+Invoke-RestMethod "$base/traffic?faultsOnly=true&destination=ota-a&limit=50"
+```
+
+Las dos primeras deben devolver respectivamente L240–L242 y los seis eventos,
+ambas con `continuation=end`, `hasMore=false` y cursor null con el presupuesto
+por defecto. La tercera devuelve cero coincidencias, sin errores de lectura.
+También comprobá `limit=3` desde cero: confirma la siguiente coincidencia sin
+perder L240 cuando se sigue `nextAfterLine`.
+
+Para probar MaxScanLines usá una instancia de validación configurada con
+`ExperimentResults__MaxScanLines=3`, sin alterar los originales. Desde
+`afterLine=183`, el filtro de reglas debe producir `scan-limit`, cursor
+creciente y **Continuar exploración** hasta encontrar los eventos. Acumulá
+las entradas siguiendo cada cursor y revisión: deben aparecer los seis
+eventos exactamente una vez, aunque existan consultas vacías intermedias.
+No debe ofrecerse **Siguiente** como coincidencia confirmada al alcanzar el
+límite. Si la siguiente coincidencia cae justo fuera del presupuesto, debe
+recuperarse al continuar. Para revisión incorrecta:
+
+```powershell
+Invoke-RestMethod "$base/traffic?afterLine=183&revision=incorrecta"
+```
+
+Debe devolver HTTP 409; la interfaz ofrece recargar desde el inicio. Cambiá
+filtros desde páginas posteriores y verificá que cursor, historial y revisión
+se reinicien. Repetí la navegación Local: la última página no ofrece una
+continuación vacía por líneas físicas sin coincidencias.
+
+En copias temporales, verificá además un evento de respuesta sin `status`:
+debe indicar **Falta evidencia del status**. `transport_error` y `cancelled`
+deben distinguirse de una respuesta HTTP de error. `faultId=null` significa
+**Sin regla asociada**; un campo ausente o mal formado indica información
+insuficiente. Los 404/409 upstream de la base siguen siendo códigos originales,
+sin atribuirles inyección. Para cero aplicaciones, usá una copia con reglas
+aplicables y `metrics.json.faults[].applied=0` para todas ellas: el mensaje se
+basa en esas métricas, nunca solamente en una página vacía.
 
 ## Evidencia incompleta e inconsistente
 
@@ -178,7 +316,7 @@ Estos pasos son preparación manual para la validación, no alteraciones del Run
    de E1 base. Debe advertir ID diferente y excluir todas esas métricas y sus
    operaciones/fallos. El ID de la corrida sigue siendo el de `run.json`.
 4. En una copia completa, vaciá `observations.jsonl`: debe figurar 0 bytes y,
-   al cargarlo, no mostrar observaciones inventadas. Agregá una última línea
+   mostrar **El archivo existe, pero no contiene registros**. Agregá una última línea
    JSON truncada a una copia no vacía: conserva las válidas y avisa el número
    de línea omitido. No renumera las líneas originales.
 5. Probá una carpeta con métricas pero sin `run.json`: se informa que falta la
@@ -229,7 +367,8 @@ traduce en cambios de estado experimental ni afecta las importaciones locales.
 
 Repetí los recorridos en Vite y Compose. Probá entrada directa a
 `/experimentos`, teclado, foco del inspector y Escape para cerrarlo, tablas con
-desplazamiento horizontal, ancho de 320 px y paginación de 50 filas en JSONL.
+desplazamiento horizontal, ancho de 320 px y paginación de 50 registros JSONL
+(cada sondeo puede expandirse en varias filas).
 Salir a otra pantalla y volver debe pedir reimportación, tal como indica la UI.
 La vista no ofrece acciones de escritura sobre el laboratorio ni sobre los
 archivos seleccionados.

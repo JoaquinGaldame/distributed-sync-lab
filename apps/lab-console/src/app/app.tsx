@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { pms } from '../api/pms';
 import { Properties } from '../features/properties';
 import { Observability, Overview } from '../features/overview';
@@ -7,7 +7,7 @@ import { Synchronizations } from '../features/synchronizations';
 import { OtaState } from '../features/ota-state';
 import { Channels } from '../features/channels';
 import { Publications } from '../features/publications';
-import { Copy, InspectContext, Notice, RefreshContext, SourceLine, type Evidence } from '../ui/evidence';
+import { Copy, InspectContext, ResetInspectContext, Notice, RefreshContext, SourceLine, type Evidence } from '../ui/evidence';
 import { useRead } from '../ui/use-read';
 import { Link, NavigationContext, target, type Navigation } from './navigation';
 import { environment } from './deployment';
@@ -41,6 +41,21 @@ export function App() {
   const [evidence, setEvidence] = useState<Evidence | null>(null);
   const detail = useRef<HTMLElement>(null);
   const rowButton = useRef<HTMLElement | null>(null);
+  const toolbar = useRef<HTMLElement>(null);
+  const resetInspect = useCallback((fallback?: HTMLElement | null) => {
+    if (detail.current?.contains(document.activeElement)) fallback?.focus({ preventScroll: true });
+    setEvidence(null);
+    rowButton.current = null;
+  }, []);
+  useEffect(() => {
+    const element = toolbar.current;
+    if (!element) return;
+    const update = () => element.closest<HTMLElement>('.workspace')?.style.setProperty('--lab-toolbar-height', `${element.getBoundingClientRect().height}px`);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   useEffect(() => {
     const onBack = () => {
       setUrl(window.location.pathname + window.location.search);
@@ -74,11 +89,12 @@ export function App() {
   }
   function closeDetail() {
     setEvidence(null);
-    rowButton.current?.focus();
+    (rowButton.current?.isConnected ? rowButton.current : document.getElementById('contenido'))?.focus();
   }
   return <NavigationContext.Provider value={navigation}>
     <RefreshContext.Provider value={{ version, refresh }}>
       <InspectContext.Provider value={inspect}>
+      <ResetInspectContext.Provider value={resetInspect}>
         <a className="skip" href="#contenido">Ir al contenido</a>
         <div className="app-shell">
           <aside className="sidebar">
@@ -92,7 +108,7 @@ export function App() {
             </nav>
           </aside>
           <div className="workspace">
-            <header className="toolbar">
+            <header className="toolbar" ref={toolbar}>
               {active ? <PropertyContext key={active} id={active} version={version} /> : <span className="context-label">Distributed Sync Lab</span>}
               <div className="deployment-context"><strong>{environment}</strong><span>{window.location.origin}</span></div>
               <button className="secondary" onClick={refresh}>Actualizar</button>
@@ -118,6 +134,7 @@ export function App() {
             </div>
           </div>
         </div>
+      </ResetInspectContext.Provider>
       </InspectContext.Provider>
     </RefreshContext.Provider>
   </NavigationContext.Provider>;

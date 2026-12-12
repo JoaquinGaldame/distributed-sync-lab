@@ -6,6 +6,7 @@ import type { ReadState } from './use-read';
 
 export type Evidence = { title: string; source: string; observedAt: string; data: unknown; timeLabel?: string };
 export const InspectContext = createContext<(value: Evidence) => void>(() => {});
+export const ResetInspectContext = createContext<(fallback?: HTMLElement | null) => void>(() => {});
 export const RefreshContext = createContext({ version: 0, refresh: () => {} });
 
 const utcFormat = new Intl.DateTimeFormat('es-AR', { dateStyle: 'short', timeStyle: 'medium', timeZone: 'UTC' });

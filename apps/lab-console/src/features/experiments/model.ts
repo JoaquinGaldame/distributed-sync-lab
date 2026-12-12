@@ -13,7 +13,11 @@ export type ExperimentOrigin =
 export type EvidenceFile = { name: string; exists: boolean; size?: number; revision?: string };
 export type JsonLine = { line: number; data: Row };
 export type EvidenceQuery = { afterLine: number; limit: number; phase?: string; destination?: string; faultsOnly?: boolean; revision?: string };
-export type EvidencePage = { entries: JsonLine[]; issues: string[]; nextAfterLine: number | null; hasMore: boolean; fileRevision: string };
+export type EvidencePage = {
+  entries: JsonLine[]; issues: string[]; nextAfterLine: number | null; hasMore: boolean; fileRevision: string;
+  continuation: 'matches' | 'scan-limit' | 'end' | 'unknown';
+  scannedLines?: number; validRecords?: number; invalidRecords?: number;
+};
 export type EvidenceAccess = {
   loadPage: (name: string, query: EvidenceQuery, signal: AbortSignal) => Promise<EvidencePage>;
   download: (name: string, signal: AbortSignal) => Promise<Blob>;

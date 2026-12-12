@@ -13,7 +13,8 @@ public sealed record ExperimentCatalogPage(ExperimentRunSummary[] Items, int Pag
     EvidenceIssue[] Issues);
 public sealed record EvidenceLine(long Line, JsonElement Data);
 public sealed record ExperimentEvidencePage(EvidenceLine[] Entries, EvidenceIssue[] Issues,
-    long? NextAfterLine, bool HasMore, string FileRevision);
+    long? NextAfterLine, bool HasMore, string FileRevision,
+    string Continuation, int ScannedLines, int ValidRecords, int InvalidRecords);
 
 public sealed class ExperimentResultsException(int status, string code, string message) : Exception(message)
 {
