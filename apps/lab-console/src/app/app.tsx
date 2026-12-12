@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { pms } from '../api/pms';
 import { Properties } from '../features/properties';
-import { Experiments, Observability, Overview } from '../features/overview';
+import { Observability, Overview } from '../features/overview';
+import { Experiments } from '../features/experiments';
 import { Synchronizations } from '../features/synchronizations';
 import { OtaState } from '../features/ota-state';
 import { Channels } from '../features/channels';
@@ -106,7 +107,7 @@ export function App() {
                   <h2 id="evidence-title">{evidence.title}</h2>
                   <button className="secondary" onClick={closeDetail}>Cerrar</button>
                 </div>
-                <SourceLine read={evidence} />
+                <SourceLine read={evidence} timeLabel={evidence.timeLabel} />
                 {Object.entries(evidence.data && typeof evidence.data === 'object' ? evidence.data : {})
                   .filter(([key, value]) => /^(id|eventId|operationId|propertyId|entityId|resourceId)$/i.test(key) && value != null)
                   .map(([key, value]) => <div className="evidence-id" key={key}><span>{key}</span><Copy value={String(value)} /></div>)}

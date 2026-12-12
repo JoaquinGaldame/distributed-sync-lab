@@ -90,17 +90,6 @@ function PropertyOperationSummary({ id, channels }: { id: string; channels: Chan
   </section>;
 }
 
-export function Experiments() {
-  const { href } = useNavigation();
-  return <>
-    <Heading title="Experimentos" description="Escenarios, ejecuciones y resultados de las estrategias del laboratorio." />
-    <Notice title="Registro de ejecuciones aún no disponible">
-      <p>Las corridas aparecerán cuando el Experiment Runner registre sus condiciones y resultados.</p>
-      <Link href={href('/')}>Consultar la preparación de datos del PMS</Link>
-    </Notice>
-  </>;
-}
-
 const probes: { service: Source; name: string; path: string; label: string }[] = [
   { service: 'pms', name: 'Academic PMS', path: '/health', label: 'Respuesta HTTP' },
   { service: 'ota-a', name: 'OTA A', path: '/health', label: 'Respuesta HTTP' },

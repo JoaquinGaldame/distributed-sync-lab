@@ -4,7 +4,7 @@ import { Link } from '../app/navigation';
 import type { Page } from '../api/pms';
 import type { ReadState } from './use-read';
 
-export type Evidence = { title: string; source: string; observedAt: string; data: unknown };
+export type Evidence = { title: string; source: string; observedAt: string; data: unknown; timeLabel?: string };
 export const InspectContext = createContext<(value: Evidence) => void>(() => {});
 export const RefreshContext = createContext({ version: 0, refresh: () => {} });
 
@@ -28,8 +28,8 @@ export function Notice({ title, children, error = false }: { title: string; chil
   </div>;
 }
 
-export function SourceLine({ read }: { read: Pick<Read<unknown>, 'source' | 'observedAt'> }) {
-  return <p className="source-line"><code>{read.source}</code><span>{read instanceof HttpError ? 'Intento' : 'Consultado'} {timestamp(read.observedAt)}</span></p>;
+export function SourceLine({ read, timeLabel }: { read: Pick<Read<unknown>, 'source' | 'observedAt'>; timeLabel?: string }) {
+  return <p className="source-line"><code>{read.source}</code><span>{timeLabel ?? (read instanceof HttpError ? 'Intento' : 'Consultado')} {timestamp(read.observedAt)}</span></p>;
 }
 
 export function Result<T>({ state, children, empty, notFound }: {

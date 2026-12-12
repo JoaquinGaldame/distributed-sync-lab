@@ -320,6 +320,44 @@ pre { margin: 0; background: #edf2f6; padding: 10px; line-height: 1.4; white-spa
 .expanded-month .month-table .calendar-day { min-height: 80px; font-size: 1.125rem; }
 .expanded-month .day-stripe { font-size: .75rem; min-height: 16px; }
 
+/* Experimental evidence follows the console palette; only the comparison matrix
+   gets a stronger rule. Color describes correspondence, never run ranking. */
+.experiments { display: grid; gap: 20px; width: 100%; min-width: 0; }
+.experiments h3 { margin: 8px 0 0; font-size: 1rem; line-height: 1.4; }
+.experiments p { max-width: 78ch; }
+.experiments .sheet > * { justify-self: stretch; }
+.experiment-import .section-toolbar > div { display: grid; gap: 8px; max-width: 64ch; }
+.experiment-comparison { border-top: 3px solid var(--accent); }
+.experiment-table { max-height: 65vh; }
+.experiment-table th { min-width: 140px; }
+.experiment-table thead th { max-width: 300px; overflow-wrap: anywhere; }
+.experiment-table th:first-child { min-width: 170px; }
+.experiment-table small { display: block; margin-top: 6px; color: var(--muted); font-size: .8rem; font-weight: 400; line-height: 1.45; overflow-wrap: anywhere; }
+.experiment-table small.field-error { color: var(--attention); }
+.experiment-table pre { min-width: 230px; max-width: 480px; margin-top: 8px; }
+.experiment-table summary { cursor: pointer; color: var(--accent); }
+.experiment-table input[type=checkbox], .experiment-check input { min-height: 20px; width: 20px; height: 20px; accent-color: var(--accent); }
+.experiment-table .experiment-active > * { background: #e8eff6; }
+.experiment-table .experiment-active > th { box-shadow: inset 3px 0 var(--accent); }
+.experiment-id, .experiment-table td > code.experiment-id { white-space: normal; overflow-wrap: anywhere; display: block; }
+.experiment-hash { font-family: var(--mono); font-size: .8rem; overflow-wrap: anywhere; display: block; min-width: 180px; max-width: 290px; }
+.experiment-number { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.experiment-lazy { display: grid; gap: 14px; min-width: 0; padding-top: 20px; border-top: 1px solid var(--border); }
+.experiment-lazy h3 { margin: 0; }
+.experiment-check { display: flex; align-items: center; gap: 8px; min-height: 38px; }
+.experiment-path { min-width: 240px; max-width: 420px; }
+.experiment-detail > code { font-size: .85rem; }
+.experiment-detail h2 { scroll-margin-top: 90px; }
+.experiments .remote-section { min-width: 0; }
+.experiments .remote-section > .table-wrap { margin-top: 12px; }
+.experiments .notice ul { padding-left: 20px; margin: 8px 0 0; }
+.experiments .notice li + li { margin-top: 6px; }
+@media (max-width: 740px) {
+  .experiment-table { max-height: 60vh; }
+  .experiment-lazy .pagination { flex-wrap: wrap; }
+  .experiment-import .section-toolbar > button { width: 100%; }
+}
+
 @media (max-width: 1150px) {
   .calendar-workspace { grid-template-columns: minmax(0, 1fr); }
   .calendar-day-detail { position: static; max-height: none; }
