@@ -7,7 +7,8 @@ import { Synchronizations } from '../features/synchronizations';
 import { OtaState } from '../features/ota-state';
 import { Channels } from '../features/channels';
 import { Publications } from '../features/publications';
-import { Copy, InspectContext, ResetInspectContext, Notice, RefreshContext, SourceLine, type Evidence } from '../ui/evidence';
+import { Copy, InspectContext, ResetInspectContext, Notice, RefreshContext, type Evidence } from '../ui/evidence';
+import { EvidenceInspector } from '../ui/evidence-inspector';
 import { useRead } from '../ui/use-read';
 import { Link, NavigationContext, target, type Navigation } from './navigation';
 import { environment } from './deployment';
@@ -39,11 +40,14 @@ export function App() {
   const [url, setUrl] = useState(() => window.location.pathname + window.location.search);
   const [version, setVersion] = useState(0);
   const [evidence, setEvidence] = useState<Evidence | null>(null);
-  const detail = useRef<HTMLElement>(null);
+  const detail = useRef<HTMLDivElement>(null);
   const rowButton = useRef<HTMLElement | null>(null);
   const toolbar = useRef<HTMLElement>(null);
   const resetInspect = useCallback((fallback?: HTMLElement | null) => {
-    if (detail.current?.contains(document.activeElement)) fallback?.focus({ preventScroll: true });
+    if (detail.current?.contains(document.activeElement)) {
+      detail.current.querySelector<HTMLDialogElement>('dialog[open]')?.close();
+      fallback?.focus({ preventScroll: true });
+    }
     setEvidence(null);
     rowButton.current = null;
   }, []);
@@ -64,7 +68,6 @@ export function App() {
     window.addEventListener('popstate', onBack);
     return () => window.removeEventListener('popstate', onBack);
   }, []);
-  useEffect(() => { if (evidence) detail.current?.focus(); }, [evidence]);
   const [path, search = ''] = url.split('?');
   const params = new URLSearchParams(search);
   const active = params.get('property') ?? '';
@@ -113,24 +116,12 @@ export function App() {
               <div className="deployment-context"><strong>{environment}</strong><span>{window.location.origin}</span></div>
               <button className="secondary" onClick={refresh}>Actualizar</button>
             </header>
-            <div className={`content-grid${evidence ? ' with-inspector' : ''}`}>
+            <div className={`content-grid${path === '/experimentos' ? ' experiments-page-container' : ''}${evidence ? ' with-inspector' : ''}`}>
               <main id="contenido" tabIndex={-1}>
                 {View ? <View /> : <Notice title="Página inexistente"><Link href="/">Volver al resumen</Link></Notice>}
               </main>
-              {evidence && <aside className="inspector" aria-labelledby="evidence-title" ref={detail} tabIndex={-1}
-                onKeyDown={event => { if (event.key === 'Escape') closeDetail(); }}>
-                <div className="inspector-heading">
-                  <h2 id="evidence-title">{evidence.title}</h2>
-                  <button className="secondary" onClick={closeDetail}>Cerrar</button>
-                </div>
-                <SourceLine read={evidence} timeLabel={evidence.timeLabel} />
-                {Object.entries(evidence.data && typeof evidence.data === 'object' ? evidence.data : {})
-                  .filter(([key, value]) => /^(id|eventId|operationId|propertyId|entityId|resourceId)$/i.test(key) && value != null)
-                  .map(([key, value]) => <div className="evidence-id" key={key}><span>{key}</span><Copy value={String(value)} /></div>)}
-                {'event' in (evidence.data && typeof evidence.data === 'object' ? evidence.data : {}) &&
-                  <NestedEvent data={evidence.data} />}
-                <pre>{JSON.stringify(evidence.data, null, 2)}</pre>
-              </aside>}
+              {evidence && <EvidenceInspector evidence={evidence}
+                onClose={closeDetail} containerRef={detail} />}
             </div>
           </div>
         </div>
@@ -138,12 +129,4 @@ export function App() {
       </InspectContext.Provider>
     </RefreshContext.Provider>
   </NavigationContext.Provider>;
-}
-
-function NestedEvent({ data }: { data: unknown }) {
-  const { event } = data as { event?: { eventId?: string; propertyId?: string } };
-  return <>
-    {event?.eventId && <div className="evidence-id"><span>ID evento</span><Copy value={event.eventId} /></div>}
-    {event?.propertyId && <div className="evidence-id"><span>ID PMS</span><Copy value={event.propertyId} /></div>}
-  </>;
 }

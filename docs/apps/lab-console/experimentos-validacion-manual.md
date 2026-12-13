@@ -809,6 +809,68 @@ traduce en cambios de estado experimental ni afecta las importaciones locales.
 
 ## Lectura y navegación
 
+### Inspector de evidencia formateada
+
+El inspector es compartido por toda Lab Console. En escritorio, el panel utiliza
+hasta 480 px / 45% del espacio, sin configuración manual de ancho.
+**Ampliar evidencia** abre un diálogo; **Volver al panel** conserva la
+evidencia y devuelve el foco a Ampliar evidencia. Escape vuelve al panel en
+escritorio y cierra la evidencia en pantallas compactas (hasta 1120 px).
+**Cerrar evidencia** regresa al control que abrió el inspector, si sigue
+disponible. El diálogo bloquea la interacción y el scroll de la página de fondo.
+
+El JSON se indenta a dos espacios y distingue claves, cadenas, números,
+booleanos y null mediante estilos. Por defecto conserva sus líneas originales
+de formateo y permite scroll horizontal; **Ajustar líneas** habilita el ajuste.
+El ajuste y la posición de lectura del visor se conservan al cambiar entre
+panel y diálogo, dentro de las dimensiones disponibles. Al cambiar de evidencia
+la posición vuelve al comienzo. La fuente y los identificadores copiables se
+consultan en **Procedencia e identificadores**. Su timestamp es el de lectura,
+separado de los timestamps que contiene el JSON.
+
+**Copiar JSON formateado** copia la representación completa visible y comunica
+éxito o error. No copia necesariamente los bytes originales: los datos ya fueron
+interpretados, y los enteros grandes protegidos como texto pueden aparecer
+entre comillas. La descarga del JSONL original sigue disponible en el inventario.
+No se agregan números de línea visuales que puedan confundirse con la línea
+física indicada en el título. No se modifican las consultas ni el contrato API.
+
+El visor admite hasta 500.000 caracteres formateados, 20.000 valores recorridos
+y 64 niveles de profundidad. Si se supera un límite, informa la causa y no
+presenta un fragmento como si fuese el documento completo. Por encima de
+100.000 caracteres o 5.000 tokens se desactiva solo el resaltado y se conserva
+el texto completo dentro del límite general. La serialización se memoriza por
+identidad del contenido. No se incorpora editor, árbol desplegable ni dependencia.
+
+Validación manual del inspector:
+
+1. En la corrida con fallo, abrí el evento L182. Verificá el código 503,
+   requestId 46, faultId disponibilidad-b, los null y el timestamp completo.
+2. Las rutas largas deben poder leerse desplazando
+   horizontalmente; al activar Ajustar líneas deben envolverse sin cambiar el valor.
+3. Ampliá la evidencia, recorré el JSON y volvé al panel. Verificá posición,
+   ajuste, foco en Ampliar evidencia y ausencia de consultas HTTP adicionales.
+4. Copiá el JSON formateado y pegalo en un editor: debe conservar los valores.
+   Probá también el rechazo del permiso del portapapeles; debe dar una indicación
+   y permitir la selección manual del texto.
+5. Abrí L50 de Observaciones de la base y un target individual. El sondeo debe
+   conservar sus seis targets; los IDs PMS grandes deben seguir completos.
+   El título y la procedencia deben identificar la línea física consultada.
+6. Con filtros y páginas avanzadas, abrí, ampliá y cerrá evidencia. Verificá que
+   no se reinicien Observaciones, Tráfico ni la comparación. Cambiá de corrida,
+   procedencia o importación: el inspector anterior debe cerrarse.
+7. Repetí en otra sección que use el inspector, incluidos eventos anidados con
+   eventId/propertyId. Verificá sus identificadores copiables en los metadatos.
+8. Probá 320 px, zoom, teclado, Tab/Shift+Tab y Escape. En modo diálogo el foco
+   debe permanecer dentro; al cerrar debe volver al origen cuando esté montado.
+9. Para límites de tamaño usá exclusivamente copias temporales fuera de
+   results/raw. Comprobá aviso explícito al superar el límite y texto completo
+   sin resaltado cuando se supere solo el presupuesto de colores.
+
+Esta intervención tuvo revisión estática. No se ejecutaron builds, tests,
+contenedores ni validación visual automatizada; los pasos anteriores quedan
+para ejecución manual.
+
 Repetí los recorridos en Vite y Compose. Probá entrada directa a
 `/experimentos`, teclado, foco del inspector y Escape para cerrarlo, tablas con
 desplazamiento horizontal, ancho de 320 px y paginación de 50 registros JSONL

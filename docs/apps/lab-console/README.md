@@ -4,6 +4,14 @@ La consola permite inspeccionar propiedades, cambios y operaciones de publicaci�
 
 ## Probar solo el frontend
 
+El inspector compartido ofrece un panel de ancho adaptable y permite abrir la
+evidencia en un diálogo ampliado. El visor presenta JSON formateado con
+resaltado de tipos, ajuste de líneas opcional y copia. Procedencia, timestamp
+de lectura e identificadores están disponibles en un desplegable. En pantallas
+de hasta 1120 px se utiliza directamente el diálogo. La representación parte
+de datos ya interpretados; la descarga original de Experimentos conserva su
+función de evidencia sin reformatear.
+
 Desde la raíz, con Node.js 24 y npm:
 
 ```powershell
