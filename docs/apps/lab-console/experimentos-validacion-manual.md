@@ -71,6 +71,10 @@ Desde la consola se usan estos endpoints GET de solo lectura:
 | `/{runKey}/observations?projection=timeline&propertyId=…` | Evolución de una propiedad; agrega `changesOnly` y contexto de continuación. |
 | `/{runKey}/observations/{line}` | Línea exacta, destinos paginados o sondeo original bajo demanda. |
 | `/{runKey}/traffic?afterLine=0&limit=50` | Igual paginación; admite `destination`, `faultsOnly` y `revision`. |
+| `/{runKey}/traffic?projection=requests` | Solicitudes completas seleccionadas por eventos coincidentes, resúmenes paginados. |
+| `/{runKey}/traffic?projection=events` | Eventos originales filtrados, con contexto de solicitud para aplicaciones y secuencia. |
+| `/{runKey}/traffic/requests?requestId=…` | Resumen de una solicitud y sus eventos, paginados con `offset` y `limit`. |
+| `/{runKey}/traffic/lines/{line}` | Localización exacta de una línea física y evaluación de filtros. |
 | `/{runKey}/files/{fileName}` | Descarga de uno de los ocho archivos admitidos. |
 
 `runKey` es la carpeta, no una identidad experimental alternativa. Una carpeta
@@ -79,13 +83,13 @@ se puede comparar como corrida. El ID experimental sigue siendo `run.json.id`.
 Los JSON originales se conservan sin recalcular indicadores. Métricas inválidas
 o con ID diferente quedan excluidas, sin perder el inventario.
 
-Los filtros de JSONL se aplican antes de paginar. Cada página contiene hasta
+Los filtros de JSONL se aplican antes de paginar. Sin proyección, cada página contiene hasta
 50 registros JSON, no necesariamente 50 filas de destino. No se informa un
 total sin recorrer todo el archivo. Las revisiones de tamaño y modificación
 detectan cambios entre páginas (409); no certifican una exportación atómica.
 **Recargar** reinicia desde la primera página y conserva los filtros.
 
-La respuesta JSONL agrega los campos `continuation`, `scannedLines`,
+La respuesta JSONL original agrega los campos `continuation`, `scannedLines`,
 `validRecords` e `invalidRecords`. Conserva los campos anteriores:
 `hasMore` significa que se puede continuar y `nextAfterLine` es un cursor
 físico exclusivo. La continuación distingue:
@@ -191,8 +195,9 @@ para E2 y E3; no se calcula ranking ni promedio.
    La línea 62 ya muestra ambos campos coincidentes. Cambiá a OTA A y
    comprobá que sus campos ya coinciden en la línea 58. Abrí la evidencia
    de cada fila y contrastá los números de línea con el archivo original.
-5. Pulsá **Cargar traffic.jsonl** y activá **Solo eventos con regla de fallo**
-   (inicialmente desactivado). Con el filtro activo, buscá
+5. Pulsá **Cargar traffic.jsonl**, elegí **Eventos del proxy**, abrí filtros
+   avanzados, activá **Solo asociados a reglas** y aplicá los filtros
+   (inicialmente desactivados). Con el filtro activo, buscá
    `proxy_response` con status 503 a `21:30:40.0118852Z` y
    `21:30:42.2304688Z`. `requestId` permite seguir el resto de eventos de
    cada solicitud. No se cuentan filas de tráfico como aplicaciones únicas.
@@ -224,7 +229,8 @@ Usá estas dos corridas existentes, sin ejecutar nuevamente el Runner:
    líneas. Cada sección identifica corrida/procedencia y separa la ruta del
    archivo original, el endpoint paginado y el de descarga.
 3. Cargá ambas evidencias de la base. El tráfico comienza sin filtro de
-   reglas: debe mostrar eventos. Activá el filtro: debe explicar que no hay
+   reglas: debe mostrar solicitudes. Activá Solo asociados a reglas y aplicá:
+   debe explicar que no hay
    reglas aplicables y permitir desactivarlo; no debe decir que el archivo es
    inválido. L50 de observaciones aparece una vez como sondeo principal; al
    desplegarla se consultan sus seis pares, tres propiedades por dos destinos.
@@ -234,7 +240,7 @@ Usá estas dos corridas existentes, sin ejecutar nuevamente el Runner:
    El encabezado ahora identifica `validacion-e2-disponibilidad-503`, 1 propiedad
    y 2 fases. Usá teclado y comprobá Escape al abrir una nueva evidencia.
 5. Cargá observaciones, filtrá fase 2/OTA B y verificá L58–L61 divergentes y
-   L62 coincidente. Cargá tráfico y activá el filtro de reglas: seis eventos,
+   L62 coincidente. Cargá tráfico, elegí Eventos del proxy y aplicá el filtro de reglas: seis eventos,
    requests 46 y 61, con 503 únicamente en L182 y L241. Los ingress/finish
    indican HTTP **No aplica**; las respuestas indican su código original.
    El filtro no convierte seis eventos en seis aplicaciones.
@@ -260,7 +266,8 @@ Usá estas dos corridas existentes, sin ejecutar nuevamente el Runner:
    con el error, reintento y regreso al listado; sin scroll nuevo al comparar,
    modificar filtros o actualizar.
 
-Consultas de continuación sobre la corrida con fallo, después de reconstruir
+Consultas de continuación del contrato crudo compatible (sin `projection`)
+sobre la corrida con fallo, después de reconstruir
 los servicios modificados. Ejecutalas directamente contra PMS; para comprobar
 el gateway reemplazá el prefijo por `http://127.0.0.1:5173/api/pms`:
 
@@ -486,8 +493,9 @@ Workers, índices, streaming Local y mayores optimizaciones son trabajo de D.
     un detalle. El botón Más destinos debe conservar índices originales.
     No requiere ejecutar campañas ni modificar originales.
 11. Repetí comparación/inspección, reemplazo de importación, errores, regreso
-    al listado, teclado, inspector y ancho de 320 px de la etapa A. Tráfico
-    conserva su tabla por eventos, filtro y continuación anteriores.
+    al listado, teclado, inspector y ancho de 320 px de la etapa A. Para Tráfico,
+    completá también el recorrido de la etapa C; el contrato crudo anterior
+    sigue disponible sin `projection`.
 
 Ejemplos de GET, después de reconstruir ambos servicios:
 
@@ -504,6 +512,238 @@ Invoke-RestMethod "$base`?projection=timeline&propertyId=1024889841859108610&pha
 
 El gateway equivalente usa `http://127.0.0.1:5173/api/pms` como prefijo. No se
 ejecutaron estos comandos, builds ni tests durante esta implementación.
+
+## Etapa C: solicitudes HTTP y eventos del proxy
+
+**Cargar traffic.jsonl** habilita la consulta bajo demanda. La vista inicial
+es **Solicitudes HTTP**: una fila por Request ID dentro de la corrida y
+procedencia activas. **Ver solicitud** abre un detalle contextual y enfoca su
+encabezado. **Volver a la consulta** conserva filtros, página y devuelve el foco
+al botón de origen cuando sigue disponible. El detalle muestra todos los eventos
+de la solicitud en páginas de 50, incluso si estaban intercalados o en diferentes
+páginas físicas. La vista **Eventos del proxy** conserva las líneas originales
+y permite abrir el mismo detalle desde cualquier evento con Request ID.
+
+Los controles principales son Request ID exacto, destino y texto de endpoint.
+Los controles avanzados agregan método, código/familia HTTP, evento técnico,
+regla y filtros de investigación. **Aplicar filtros** reinicia el cursor;
+**Limpiar filtros** también limpia la localización de línea. **Consultar línea**
+no modifica la consulta: distingue inexistente, vacía, inválida y excluida por
+filtros, y permite abrir el evento original o su solicitud. Desde el detalle,
+**Consultar comunicaciones sobre este endpoint** establece ruta, método y
+destino (si son inequívocos), limpiando las otras restricciones para poder ver
+respuestas posteriores de otros estados. No las denomina reintentos.
+
+### Contrato de Tráfico proyectado
+
+Todas las rutas son GET bajo `/experiments/runs/{runKey}` en PMS y bajo
+`/api/pms/experiments/runs/{runKey}` en la consola. Nginx permite los endpoints
+nuevos. Vite ya reenvía `/api/` al gateway de `LAB_CONSOLE_ORIGIN`, por lo que
+no requiere una ruta adicional. El endpoint `/traffic` sin `projection`
+conserva el contrato y la continuación de la etapa A.
+
+- `GET /traffic?projection=requests|events`: `afterLine=0`, `limit=50` (1–100),
+  `revision`, `requestId`, `destination`, `method`, `path` (contiene, ordinal),
+  `status` (100–599 o 1xx–5xx), `event`, `faultId`, `faultsOnly`, `appliedOnly`,
+  `errorsOnly` e `incompleteOnly`. IDs, método, evento y regla se comparan como
+  texto exacto; se preservan IDs numéricos grandes en el JSON original.
+- Respuesta: `entries`, `issues` (hasta 100), `issueCount`, `fileRevision`,
+  `continuation`, `hasMore`, `nextAfterLine`, `scannedLines`, `validRecords`,
+  `invalidRecords`, `totalEvents`, `totalRequests`, `matched`, y sugerencias
+  `methods`, `events`, `faultIds` (hasta 200 cada una). Se puede escribir un
+  valor no incluido en las sugerencias. Los totales son null hasta completar
+  el escaneo, y describen el archivo, no la ventana oficial de medición.
+- En solicitudes, `entries[].line` es la primera línea física del grupo;
+  `data` contiene resumen, conteos derivados, todas las combinaciones de
+  origen/status hasta 20, reglas y clasificación de secuencia. Si hay más de
+  20 valores distintos por campo, `summaryTruncated` o `responseVariants`
+  lo indican. Los eventos completos siguen disponibles en el detalle.
+- `GET /traffic/requests?requestId=46&offset=0&limit=50&revision=…`: devuelve
+  `kind=valid|missing|scan-limit`, resumen, `entries`, `totalEvents`, `offset`,
+  `hasMore`, revisión, avance de escaneo y avisos. La paginación del detalle
+  ordena por timestamp original (100 ns) y línea como desempate; timestamps
+  ausentes o inválidos quedan al final. No se elige una respuesta única.
+- `GET /traffic/lines/182?revision=…`: admite los filtros del listado y devuelve
+  `kind=valid|invalid|empty|missing|scan-limit`, línea, revisión, avance,
+  `data` original y `excluded`. La línea se puede consultar aunque no cumpla
+  los filtros; la incompatibilidad se comunica explícitamente.
+
+Todos los predicados de evento deben cumplirse en **el mismo evento**. En
+solicitudes basta un evento coincidente para seleccionar el grupo completo;
+en eventos se devuelve solamente ese registro. `incompleteOnly` es una condición
+del grupo. `appliedOnly` exige que la regla del evento tenga aplicación acreditada
+en esa solicitud: puede devolver ingress, respuesta y finish de la misma
+aplicación; tres eventos no equivalen a tres fallos aplicados.
+
+### Agrupación temporal, revisión y límites
+
+Academic PMS conserva una sola agrupación temporal en memoria por proceso,
+protegida contra construcciones concurrentes. Su clave incluye ruta de la
+corrida y revisión de `traffic.jsonl` **y** `run.json` (necesario para interpretar
+tipos de fallo). `fileRevision` de estas proyecciones es un token opaco compuesto
+de ambas revisiones. No debe intercambiarse con el token del endpoint crudo.
+Cambios en cualquiera de los dos archivos producen 409 cuando se proporciona
+la revisión anterior. Se verifican las revisiones antes y después de leer.
+Tamaño/fecha de modificación no constituyen un hash ni una exportación atómica.
+
+La agrupación se reemplaza al consultar otra corrida/revisión, ante errores,
+al reiniciar PMS, o al acceder tras más de dos minutos de inactividad. Hasta
+que se completa el recorrido no se exponen grupos como completos. Cada llamada
+procesa hasta `MaxScanLines` líneas nuevas (10000 por defecto). La continuación:
+
+| Estado | Semántica de las proyecciones de Tráfico |
+| --- | --- |
+| `scan-limit` | Agrupación pendiente; entries vacío y totales null. `nextAfterLine` conserva el cursor de la consulta. Repetir la misma consulta y revisión continúa la preparación; `scannedLines` informa el avance acumulado. |
+| `matches` | Agrupación completa y otra coincidencia confirmada. El cursor es la primera línea del último grupo mostrado, o la línea del último evento mostrado. |
+| `end` | No quedan coincidencias posteriores; `hasMore=false`, cursor null. |
+
+Se conserva la identidad `(fuente, corrida, requestId)`: el archivo entero
+participa en la agrupación antes de filtrar y paginar. Por ello requestId 13
+recupera L49–L52 aunque el corte de una página de eventos sea L50. Solicitudes
+sin ID no se fusionan: sus eventos permanecen disponibles con aviso.
+
+Límites de esta etapa: 32 MiB de archivo (o `MaxJsonlBytes` si es menor), 50000
+líneas físicas y 65536 caracteres por línea. Superarlos devuelve 413
+`experiment_traffic_limit`; la descarga original sigue disponible. Los avisos,
+sugerencias, resúmenes y páginas tienen límites independientes. El catálogo
+de métricas oficiales no cambia. La respuesta API no descarga obligatoriamente
+el JSONL completo en el navegador, ni reconstruye el archivo por cada fila.
+
+Local utiliza los mismos límites de tamaño/líneas, resúmenes, filtros y estados,
+con tramos de 10000 líneas. Conserva el texto importado y agrupa una vez por
+importación; reemplazarla invalida todo su estado. Se cede el hilo durante el
+procesamiento por tramos y se atiende la cancelación. Los archivos locales son
+inmutables; su revisión se vincula a la instancia importada.
+
+Para la etapa D quedan: lecturas por rango sin releer prefijos en PMS,
+presupuestos configurables de agrupación, caché compartida/acotada para más de
+una corrida, múltiples réplicas, procesamiento Local fuera del hilo principal,
+y consultas de archivos que superen estos límites. Evicción o reinicio pueden
+reiniciar la preparación sin perder ni duplicar resultados de una revisión.
+No hay índices persistentes ni infraestructura adicional.
+
+### Estados, respuestas y aplicaciones
+
+La ayuda desplegable **Interpretación de solicitudes, respuestas y fallos**
+organiza las definiciones en tres bloques: conteos, respuestas/estados y
+criterios de aplicación. Cada término tiene su explicación en una fila que
+aprovecha el ancho del contenedor; en pantallas pequeñas se apilan término y
+definición. Comprobá su legibilidad también con el inspector abierto.
+
+- `bounded`: un ingress y un finish, timestamps coherentes, comunicación
+  inequívoca y sin faltantes identificados. La etiqueta **Inicio y final
+  registrados** no certifica entrega al cliente.
+- `incomplete`: falta ingress/finish, un evento de respuesta carece de status
+  válido, o un forward con copy carece de respuesta correspondiente sin una
+  interrupción que explique esa ausencia. El filtro selecciona estos casos.
+- `interrupted`: cancelación o transporte registrados en una secuencia con
+  límites identificables. No se convierte en error HTTP si no existe código.
+- `unknown`: límites ambiguos, tiempos ausentes/incoherentes, eventos históricos
+  desconocidos, comunicación ambigua, copias sin identificar, ausencia de
+  respuesta sin explicación o avisos de integridad. No se transforma en fracaso.
+- La duración derivada usa exclusivamente ingress–finish coherentes y únicos,
+  en milisegundos con precisión de 100 ns. Ausencia no se sustituye por cero.
+- `status=null` en ingress/forward/finish no tiene respuesta propia: No aplica.
+  En upstream_response/proxy_response/response_discarded falta evidencia del
+  status. Respuestas descartadas, cancelaciones y transporte se distinguen.
+- `faultId=null` expresa ausencia de regla; campo ausente, vacío o inválido
+  se comunica como información insuficiente. No se deduce una inyección de
+  cualquier respuesta 4xx/5xx o de cualquier respuesta generada por el proxy.
+
+La clasificación derivada de aplicaciones sigue `Evidence.MeasureFault` para
+tipos conocidos y requiere la configuración y el inicio de carga registrados:
+
+| Tipo | Evidencia requerida |
+| --- | --- |
+| `http429`, `http5xx` | Evento proxy_response asociado a la regla. |
+| `duplicate` | forward asociado con copy=2. |
+| `unknown` | response_discarded asociado. |
+| `reorder` | Primer forward asociado adelantado por un Request ID numéricamente mayor del mismo destino, método y ruta, con timestamp estrictamente anterior. |
+| `unavailable`, `timeout`, `latency` | ingress asociado, siguiendo el criterio del Runner; no acredita aquí la magnitud temporal de una demora. |
+| Tipos desconocidos, broker-pause o configuración insuficiente | Aplicación sin determinar desde tráfico. |
+
+Se identifica **Sin aplicación observada** solamente con límites registrados
+y sin avisos de lectura; ello no reemplaza los resultados oficiales.
+`metrics.json.faults` y `faults.csv` siguen siendo las fuentes agregadas oficiales.
+Los conteos de solicitudes, eventos y coincidencias son descriptivos y pueden
+incluir registros fuera de la ventana usada por httpAttempts y los forwards
+de externalHttpRequests/externalWriteRequests.
+
+### Recorrido manual con las dos corridas
+
+1. Reconstruí únicamente academic-pms y lab-console con los comandos del inicio.
+   Inspeccioná `sync-run-7c530a851fb34d42909213424ad45492`, cargá Tráfico HTTP y
+   comprobá **498 solicitudes, 1992 eventos**. El listado inicial tiene hasta
+   50 solicitudes, sin filtro de fallos. En Eventos, 50 eventos por página.
+2. Buscá Request ID `18`: una solicitud, cuatro eventos L69–L72; L71 es
+   upstream_response 404. Abrí cada JSON original y contrastá timestamps,
+   línea y procedencia. Request ID `13` debe recuperar juntos L49–L52.
+3. Limpiá filtros y aplicá Solo errores HTTP: **24 solicitudes** (18 respuestas
+   404 y 6 respuestas 409). Sin restricciones se conservan también 450 respuestas
+   200 y 24 respuestas 201. Solo asociados a reglas o aplicaciones acreditadas
+   devuelve cero coincidencias y explica la ausencia de reglas aplicables.
+4. Inspeccioná `sync-run-fa8b5fa94fed437991b41eaa24f57316`: el inspector anterior
+   se cierra. Cargá tráfico y comprobá **77 solicitudes, 306 eventos**.
+5. Buscá Request ID `46` y abrí el detalle: L181 ingress, L182 proxy_response
+   503, L183 finish; **cero forwards observados**. Regla disponibilidad-b,
+   aplicación acreditada. Volvé a la consulta y verificá filtros y foco.
+6. Limpiá filtros y localizá directamente L182. Debe ser el mismo evento y
+   permitir abrir la solicitud 46. Con un filtro HTTP 200, L182 debe indicar
+   exclusión por filtros y seguir permitiendo consultar su evidencia original.
+7. Aplicá HTTP 503 y evento proxy_response: **2 solicitudes**, 46 y 61. Los
+   detalles conservan sus tres eventos aunque ingress/finish no cumplan el
+   filtro. En Eventos devuelve solo L182 y L241. ingress + 503 devuelve cero,
+   evitando combinar condiciones de eventos distintos.
+8. Limpiá filtros y aplicá OTA B, PUT y endpoint `/availability`. Desde el
+   detalle de 46 usá Consultar comunicaciones sobre este endpoint. Localizá
+   61 y posteriormente 76: L299–L302, upstream_response 200 en L301. Se conserva
+   `/listings/53a1efb4-39f4-4925-9d51-7decc237d9da/availability` completo.
+9. Aplicá regla disponibilidad-b: **2 solicitudes**; en Eventos **6 eventos**
+   (181–183 y 240–242). Aplicaciones acreditadas mantiene esas dos solicitudes,
+   sin presentar seis aplicaciones. Contrastá con metrics.json y faults.csv.
+10. Probá Request ID y línea inexistentes, filtros vacíos, última página,
+    limpieza desde páginas posteriores y vuelta desde detalle a la misma página.
+    Importá las dos carpetas y repetí los resultados en Local. El mismo runId
+    en API/Local conserva procedencias separadas y evidencia correctamente ligada.
+11. Mantené una página avanzada de Observaciones y de Tráfico. Agregá y quitá
+    comparación y limpiála: ninguna consulta activa debe reiniciarse. Repetí
+    cambio de corrida, reemplazo de importación e inspector abierto. L50 de la
+    base debe seguir siendo un único sondeo con seis destinos; L58–L62 y la
+    evolución por alojamiento de la corrida con fallo deben seguir funcionando.
+12. En copias temporales **fuera de results/raw**, probá eventos intercalados,
+    forward copy=2, múltiples respuestas, response_discarded, transport_error,
+    cancelled, un evento desconocido, Request ID grande, falta de requestId,
+    respuesta sin status y JSON final truncado. No debe desaparecer evidencia
+    válida ni afirmarse una secuencia completa a partir de una página parcial.
+13. Con una instancia de validación y MaxScanLines pequeño, repetí consultas
+    proyectadas hasta completar el escaneo: `scan-limit` mantiene el cursor de
+    resultados y aumenta scannedLines; no muestra grupos parciales. Luego
+    pagina por grupos. Una revisión incorrecta devuelve 409. Probá cambio de
+    archivo solo sobre copias, timeout, error y conservación de lectura anterior.
+14. Probá teclado, Escape en el inspector, retorno del foco, ancho 320 px,
+    zoom e inspector lateral. Las tablas tienen desplazamiento horizontal;
+    el detalle limita a 50 eventos visibles y la identidad activa se conserva.
+
+Ejemplos GET para ejecutar manualmente después de reconstruir:
+
+```powershell
+$run = 'sync-run-fa8b5fa94fed437991b41eaa24f57316'
+$base = "http://127.0.0.1:5080/experiments/runs/$run/traffic"
+$page = Invoke-RestMethod "$base`?projection=requests&status=503&event=proxy_response&limit=1"
+$revision = [uri]::EscapeDataString($page.fileRevision)
+Invoke-RestMethod "$base`?projection=requests&status=503&event=proxy_response&limit=1&afterLine=$($page.nextAfterLine)&revision=$revision"
+Invoke-RestMethod "$base/requests?requestId=46&revision=$revision"
+Invoke-RestMethod "$base/lines/182?status=200&revision=$revision"
+Invoke-RestMethod "$base`?projection=events&faultId=disponibilidad-b"
+Invoke-RestMethod "$base`?projection=requests&appliedOnly=true"
+Invoke-RestMethod "$base`?projection=requests&event=ingress&status=503"
+```
+
+Repetí contra `http://127.0.0.1:5173/api/pms` para comprobar Nginx. Durante la
+implementación se revisaron estáticamente código y contrato y se analizaron
+los dos archivos originales en modo lectura. No se ejecutaron builds, tests,
+contenedores ni estas consultas contra la nueva implementación. La validación
+de ejecución y visual queda a cargo del usuario.
 
 ## Evidencia incompleta e inconsistente
 

@@ -1,12 +1,15 @@
 import { detail, download, evidencePage, remoteKey, runPath, type CatalogItem } from '../../api/experiments';
 import { observationLine } from '../../api/observation-lines';
 import { localObservations } from './local-observations';
+import { localTraffic } from './local-traffic';
+import { remoteTraffic } from '../../api/traffic';
 import type { LineEvidence } from './files';
-import { object, rows, string, type EvidenceAccess, type ExperimentRun } from './model';
+import { object, rows, string, type EvidenceAccess, type ExperimentRun, type Row } from './model';
 
-export function localAccess(files: Map<string, File>, readLines: (file: File) => Promise<LineEvidence>): EvidenceAccess {
+export function localAccess(files: Map<string, File>, readLines: (file: File) => Promise<LineEvidence>, run: Row): EvidenceAccess {
   const cache = new Map<string, ReturnType<typeof readLines>>();
   return {
+    traffic: localTraffic(files.get('traffic.jsonl'), run),
     observations: localObservations(files.get('observations.jsonl'), () => {
       const file = files.get('observations.jsonl');
       if (!file) return Promise.reject(new Error('Archivo no disponible.'));
@@ -46,7 +49,7 @@ export async function loadRemoteRun(item: CatalogItem, signal: AbortSignal): Pro
     importedAt: read.observedAt, origin: { kind: 'api', runKey: item.runKey, endpoint: `/api/pms${runPath(item.runKey)}` },
     run: object(data.run), metrics: data.metrics ?? undefined, issues: data.issues,
     files: new Map(data.evidence.map(file => [file.name, file])),
-    access: { observations: { page: (q, abort) => evidencePage(item.runKey, 'observations.jsonl', q, abort),
+    access: { traffic: remoteTraffic(item.runKey), observations: { page: (q, abort) => evidencePage(item.runKey, 'observations.jsonl', q, abort),
       line: (line, q, abort) => observationLine(item.runKey, line, q, abort) },
       loadPage: (name, filter, abort) => evidencePage(item.runKey, name, filter, abort), download: (name, abort) => download(item.runKey, name, abort) } };
 }

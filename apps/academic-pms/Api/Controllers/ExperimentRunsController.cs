@@ -37,10 +37,18 @@ public sealed class ExperimentRunsController(ExperimentResultsReader reader,
             PropertyId: propertyId, State: state, Revision: revision), targetAfter, targetLimit, raw, ct)));
 
     [HttpGet("{runKey}/traffic")]
-    public Task<IActionResult> Traffic(string runKey, CancellationToken ct, [FromQuery] long afterLine = 0,
-        [FromQuery] int limit = 50, [FromQuery] string? destination = null, [FromQuery] bool faultsOnly = false,
-        [FromQuery] string? revision = null) => Execute(async () => Ok(await reader.ReadLinesAsync(
-            runKey, "traffic.jsonl", afterLine, limit, null, destination, faultsOnly, revision, ct)));
+    public Task<IActionResult> Traffic(string runKey, [FromQuery] TrafficQuery query, CancellationToken ct) => Execute(async () =>
+        query.Projection is null ? Ok(await reader.ReadLinesAsync(runKey, "traffic.jsonl", query.AfterLine, query.Limit,
+            null, query.Destination, query.FaultsOnly, query.Revision, ct)) : Ok(await reader.ReadTrafficAsync(runKey, query, ct)));
+
+    [HttpGet("{runKey}/traffic/requests")]
+    public Task<IActionResult> TrafficRequest(string runKey, [FromQuery] string requestId, CancellationToken ct,
+        [FromQuery] string? revision = null, [FromQuery] int offset = 0, [FromQuery] int limit = 50) => Execute(async () =>
+        Ok(await reader.ReadTrafficRequestAsync(runKey, requestId, revision, offset, limit, ct)));
+
+    [HttpGet("{runKey}/traffic/lines/{line:long}")]
+    public Task<IActionResult> TrafficLine(string runKey, long line, [FromQuery] TrafficQuery query, CancellationToken ct) => Execute(async () =>
+        Ok(await reader.ReadTrafficLineAsync(runKey, line, query with { Projection = query.Projection ?? "events" }, ct)));
 
     [HttpGet("{runKey}/files/{fileName}")]
     public Task<IActionResult> Download(string runKey, string fileName) => Execute(() => Task.FromResult<IActionResult>(

@@ -57,7 +57,7 @@ export async function importFolders(files: File[]): Promise<{ runs: ExperimentRu
       }
       runs.push({ key: `local:${folder}`, id, folder, origin: { kind: 'local', folder },
         files: new Map([...entries].map(([name, file]) => [name, { name, exists: true, size: file.size }])),
-        access: localAccess(entries, readLines), run, metrics, issues: warnings, importedAt: new Date().toISOString() });
+        access: localAccess(entries, readLines, run), run, metrics, issues: warnings, importedAt: new Date().toISOString() });
     } catch (error) { issues.push(`${folder}/run.json: ${error instanceof Error ? error.message : 'No se pudo leer.'}`); }
   }
   if (!groups.size) issues.push('No se encontraron archivos del Runner. Seleccioná results/raw o una carpeta de corrida.');

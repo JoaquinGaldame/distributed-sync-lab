@@ -15,7 +15,7 @@ export function FaultContext({ run }: { run: ExperimentRun }) {
   const measured = rows(run.metrics?.faults);
   const verifiedZero = planned.every(rule => string(rule.id) && measured.some(fault => fault.id === rule.id && fault.applied === 0));
   if (verifiedZero) return <Notice title="Cero aplicaciones verificadas">metrics.json registra cero aplicaciones para las reglas aplicables. La consulta de eventos se conserva para auditar la evidencia.</Notice>;
-  return <p className="muted">El filtro selecciona eventos asociados a una regla; no cuenta aplicaciones. Consultá los resultados exportados de fallos para verificar aplicaciones.</p>;
+  return <p className="muted">La asociación a una regla y su aplicación se investigan por separado. Los totales oficiales de aplicaciones provienen de metrics.json.faults y faults.csv.</p>;
 }
 
 export function EmptyEvidence({ evidence, filtered }: { evidence: EvidencePage; filtered: boolean }) {

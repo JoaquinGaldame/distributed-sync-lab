@@ -42,6 +42,7 @@ export function AvailabilityError({ error, retry, previous = false }: { error: u
     experiment_observation_context_changed: 'El contexto de evolución cambió o el servidor se reinició. Recargá Observaciones desde el inicio.',
     experiment_evidence_changed: 'El archivo cambió. Recargá la evidencia desde la primera página.',
     experiment_evidence_too_large: 'El archivo supera el límite de lectura configurado en el servidor.',
+    experiment_traffic_limit: 'La consulta agrupada admite hasta 32 MiB, 50000 líneas y 65536 caracteres por línea. Descargá el archivo original para investigar evidencia mayor.',
     offline_preview: 'Vite está en modo sin conexión. Podés trabajar con carpetas importadas.',
     deployment_not_configured: 'Configurá LAB_CONSOLE_ORIGIN y reiniciá Vite para consultar el catálogo del laboratorio.',
     request_timeout: 'La consulta agotó el tiempo de espera.',

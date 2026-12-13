@@ -1,4 +1,5 @@
 import type { ObservationAccess } from './observations-model';
+import type { TrafficAccess } from './traffic-model';
 export type Row = Record<string, unknown>;
 export const object = (value: unknown): Row => value !== null && typeof value === 'object' && !Array.isArray(value)
   ? value as Row : {};
@@ -22,6 +23,7 @@ export type EvidencePage = {
   nextContext?: string;
 };
 export type EvidenceAccess = {
+  traffic: TrafficAccess;
   observations: ObservationAccess;
   loadPage: (name: string, query: EvidenceQuery, signal: AbortSignal) => Promise<EvidencePage>;
   download: (name: string, signal: AbortSignal) => Promise<Blob>;
