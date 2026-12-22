@@ -1,0 +1,21 @@
+[
+  {
+    "kind": "publish",
+    "atSeconds": 0
+  },
+  {
+    "kind": "content",
+    "atSeconds": 0,
+    "namePrefix": "Ficha experimental EXP-02"
+  },
+  {
+    "kind": "price",
+    "atSeconds": 0,
+    "price": 50001.25
+  },
+  {
+    "kind": "availability",
+    "atSeconds": 0,
+    "dayOffset": 0
+  }
+]
