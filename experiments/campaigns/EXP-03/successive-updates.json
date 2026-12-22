@@ -1,0 +1,21 @@
+[
+  {
+    "kind": "publish",
+    "atSeconds": 0
+  },
+  {
+    "kind": "price",
+    "atSeconds": 600,
+    "price": 50001.25
+  },
+  {
+    "kind": "price",
+    "atSeconds": 630,
+    "price": 51001.25
+  },
+  {
+    "kind": "price",
+    "atSeconds": 660,
+    "price": 52001.25
+  }
+]
