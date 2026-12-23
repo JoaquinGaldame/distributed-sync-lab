@@ -14,6 +14,9 @@ export type ExperimentOrigin =
   | { kind: 'api'; runKey: string; endpoint: string };
 export type EvidenceFile = { name: string; exists: boolean; size?: number; revision?: string };
 export type JsonLine = { line: number; data: Row };
+export type EvidenceIssue = { file: string; code: string; message: string; line?: number | null };
+export type CollectionQuery = { cursor?: string; limit?: number; phase?: number; propertyId?: string; destination?: string; outcome?: string; search?: string; revision?: string };
+export type CollectionPage = { items: { index: number; data: Row }[]; revision: string; nextCursor: string | null; hasMore: boolean; total: number | null; issues: EvidenceIssue[] };
 export type EvidenceQuery = { afterLine: number; limit: number; phase?: string; destination?: string; faultsOnly?: boolean; revision?: string;
   projection?: string; propertyId?: string; state?: string; changesOnly?: boolean; context?: string };
 export type EvidencePage = {
@@ -23,6 +26,8 @@ export type EvidencePage = {
   nextContext?: string;
 };
 export type EvidenceAccess = {
+  collection: (name: string, query: CollectionQuery, signal: AbortSignal) => Promise<CollectionPage>;
+  dispose?: () => void;
   traffic: TrafficAccess;
   observations: ObservationAccess;
   loadPage: (name: string, query: EvidenceQuery, signal: AbortSignal) => Promise<EvidencePage>;
@@ -39,6 +44,11 @@ export type ExperimentRun = {
   metrics?: Row;
   issues: string[];
   access: EvidenceAccess;
+  revision?: string;
+  sampleCount?: number;
+  phaseCount?: number;
+  operationCount?: number;
+  evidenceIssues?: EvidenceIssue[];
 };
 
 export function codeVersion(run: ExperimentRun): string | undefined {
@@ -55,12 +65,11 @@ export function canonical(value: unknown): string {
 const sorted = (value: unknown) => Array.isArray(value)
   ? [...value].sort((a, b) => canonical(a).localeCompare(canonical(b))) : undefined;
 
-export type Condition = { label: string; source: string; get: (run: ExperimentRun) => unknown; unknown?: (value: unknown) => boolean };
+export type Condition = { label: string; source: string; get: (run: ExperimentRun) => unknown; unknown?: (value: unknown) => boolean; collection?: 'sample' | 'phases' };
 const scenario = (key: string) => (run: ExperimentRun) => object(run.run.scenario)[key];
 export const conditions: Condition[] = [
   { label: 'Escenario', source: 'run.json · scenario.name', get: scenario('name') },
-  { label: 'Muestra efectiva (propiedad, recurso y tarifa)', source: 'run.json · sample', get: run => sorted(run.run.sample), unknown: value => !Array.isArray(value) || !value.length || value.some(item =>
-    !string(object(item).id) || !string(object(item).resourceId) || !string(object(item).rateId)) },
+  { label: 'Muestra efectiva (propiedad, recurso y tarifa)', source: 'run.json · sample', collection: 'sample', get: run => run.sampleCount, unknown: value => typeof value !== 'number' || value === 0 },
   { label: 'Canales', source: 'run.json · channels', get: run => sorted(run.run.channels), unknown: value => !Array.isArray(value) || !value.length },
   ...['from', 'until', 'seed', 'sampleSize', 'pace', 'durationSeconds', 'pollSeconds', 'batchIntervalSeconds', 'setupSeconds',
     'dataset', 'profile', 'otaAProfile', 'otaBProfile'].map(key => ({
@@ -71,8 +80,7 @@ export const conditions: Condition[] = [
       unknown: (value: unknown) => key === 'dataset' ? string(value).includes('Reemplazar') :
         ['profile', 'otaAProfile', 'otaBProfile'].includes(key) && !Object.keys(object(value)).length,
     })),
-  { label: 'Secuencia y parámetros de fases', source: 'run.json · phases[].step', get: run => Array.isArray(run.run.phases) ? rows(run.run.phases).map(phase => phase.step) : undefined,
-    unknown: value => !Array.isArray(value) || !value.length || value.some(step => !string(object(step).kind)) },
+  { label: 'Secuencia y parámetros de fases', source: 'run.json · phases[].step', collection: 'phases', get: run => run.phaseCount, unknown: value => typeof value !== 'number' || value === 0 },
   { label: 'Fallos aplicables', source: 'run.json · scenario.faults filtrados por strategy', get: run => {
     const faults = object(run.run.scenario).faults;
     return faults === null ? [] : Array.isArray(faults) ? sorted(faults.filter(fault =>

@@ -34,6 +34,16 @@ services:
       timeout: 5s
       retries: 10
 
+  experiment-cache-init:
+    profiles: [console]
+    image: mcr.microsoft.com/dotnet/aspnet:10.0
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-c"]
+    command: ['chown -R "$${APP_UID}:$${APP_UID}" /app/experiment-cache && chmod 700 /app/experiment-cache']
+    volumes:
+      - experiment-cache:/app/experiment-cache
+    restart: "no"
+
   academic-pms:
     profiles: [console]
     build:
@@ -46,7 +56,9 @@ services:
       ASPNETCORE_HTTP_PORTS: 8080
       ConnectionStrings__PmsDb: Host=postgres;Port=5432;Database=rental_management;Username=rental_management_user;Password=${PMS_DB_PASSWORD:-rental_management_password}
       ExperimentResults__RootPath: /app/results/raw
+      ExperimentResults__CachePath: /app/experiment-cache
     volumes:
+      - experiment-cache:/app/experiment-cache
       - type: bind
         source: ./results/raw
         target: /app/results/raw
@@ -56,6 +68,8 @@ services:
     ports:
       - "127.0.0.1:${LAB_PMS_PORT:-5080}:8080"
     depends_on:
+      experiment-cache-init:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
 
@@ -311,6 +325,7 @@ services:
       - ota-b-simulator
 
 volumes:
+  experiment-cache:
   postgres-data:
   batch-state:
   orchestration-state:

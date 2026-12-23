@@ -1,5 +1,11 @@
 # Experimentos: validación manual
 
+> La lectura actual de Lab Console usa resúmenes, colecciones paginadas e índices
+> derivados. Consultá [Lectura incremental](lectura-escalable.md) para los contratos,
+> límites y comandos de despliegue actuales. Las referencias de esta guía a detalles
+> completos y a los límites de tráfico de 32 MiB/50.000 líneas describen la lectura
+> anterior; no aplican a las nuevas consultas proyectadas.
+
 La ruta es `/experimentos`. Al entrar consulta el catálogo de Academic PMS,
 que lee archivos históricos de resultados, sin consultar las tablas del PMS.
 **Actualizar** renueva el catálogo y los detalles remotos seleccionados.

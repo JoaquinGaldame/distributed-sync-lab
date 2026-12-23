@@ -1,29 +1,45 @@
-import { useEffect, useId, useState } from 'react';
-import { object, string, type Row } from './model';
+import { useEffect, useId, useRef, useState } from 'react';
+import { object, string, type Row, type ExperimentRun } from './model';
 import { phaseLabel, type ObservationState } from './observations-model';
 
 export type ObservationFilters = { phase: string; propertyId: string; destination: string; state: ObservationState; changesOnly: boolean };
 export const initialFilters: ObservationFilters = { phase: '', propertyId: '', destination: '', state: 'all', changesOnly: false };
-export function ObservationFilterBar({ value, phases, sample, timeline, onApply, onClear }: {
-  value: ObservationFilters; phases: Row[]; sample: string[]; timeline: boolean;
+export function ObservationFilterBar({ value, phases, sample, timeline, onApply, onClear, run }: {
+  value: ObservationFilters; phases: Row[]; sample: string[]; timeline: boolean; run: ExperimentRun;
   onApply: (next: ObservationFilters) => void; onClear: () => void;
 }) {
   const [draft, setDraft] = useState(value);
   const [error, setError] = useState('');
   const suggestions = useId();
+  const [remoteMatches, setRemoteMatches] = useState<string[]>([]);
+  const validation = useRef<AbortController | null>(null);
+  useEffect(() => () => validation.current?.abort(), []);
+  useEffect(() => {
+    const abort = new AbortController();
+    const timer = setTimeout(() => { run.access.collection('sample', { search: draft.propertyId, limit: 20 }, abort.signal)
+      .then(page => { if (!abort.signal.aborted) setRemoteMatches(page.items.map(item => string(item.data.id))); })
+      .catch(() => { if (!abort.signal.aborted) setRemoteMatches([]); }); }, 250);
+    return () => { clearTimeout(timer); abort.abort(); };
+  }, [run.access, draft.propertyId]);
   useEffect(() => { setDraft(value); setError(''); }, [value]);
-  const matches = sample.filter(id => id.includes(draft.propertyId)).slice(0, 20);
-  return <form className="observation-filters" onSubmit={event => {
+  const matches = [...new Set([...remoteMatches, ...sample.filter(id => id.includes(draft.propertyId))])].slice(0, 20);
+  return <form className="observation-filters" onSubmit={async event => {
     event.preventDefault();
     const id = draft.propertyId.trim();
-    if (id && !sample.includes(id)) { setError('Aplicá un ID PMS completo de la muestra efectiva. La comparación es textual exacta.'); return; }
+    validation.current?.abort(); const abort = new AbortController(); validation.current = abort;
+    if (id) {
+      try { const page = await run.access.collection('sample', { propertyId: id, limit: 1 }, abort.signal);
+        if (!page.items.length) { setError('Aplicá un ID PMS completo de la muestra efectiva.'); return; }
+      } catch (error) { if (!abort.signal.aborted) setError(error instanceof Error ? error.message : 'No se pudo verificar el ID.'); return; }
+    }
+    if (abort.signal.aborted) return;
     if (timeline && !id) { setError('Seleccioná un alojamiento de la muestra para consultar su evolución.'); return; }
     setError(''); onApply({ ...draft, propertyId: id });
   }}>
     <div className="filters">
-      <label>Fase<select value={draft.phase} onChange={e => setDraft({ ...draft, phase: e.target.value })}>
-        <option value="">Todas las fases</option>{phases.map(p => <option key={String(p.index)} value={String(p.index)} title={string(object(p.step).kind)}>{phaseLabel(phases, p.index)} ({string(object(p.step).kind) || 'kind sin registrar'})</option>)}
-      </select></label>
+      <label>Fase<input type="number" min="1" placeholder="Todas" list={`${suggestions}-phases`} value={draft.phase} onChange={e => setDraft({ ...draft, phase: e.target.value })} />
+        <datalist id={`${suggestions}-phases`}>{phases.map(p => <option key={String(p.index)} value={String(p.index)} label={`${phaseLabel(phases, p.index)} (${string(object(p.step).kind)})`} />)}</datalist>
+      </label>
       <label className="observation-property-search">ID PMS del alojamiento<input type="text" inputMode="numeric" list={suggestions} value={draft.propertyId}
         aria-describedby={`${suggestions}-help`} onChange={e => setDraft({ ...draft, propertyId: e.target.value })} />
         <datalist id={suggestions}>{matches.map(id => <option key={id} value={id} />)}</datalist>

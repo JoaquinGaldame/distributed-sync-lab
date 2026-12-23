@@ -33,7 +33,7 @@ function parseNumber(value: string): string | number {
   return Number.isInteger(number) && !Number.isSafeInteger(number) ? value : number;
 }
 
-export async function read<T>(
+async function readOnce<T>(
   service: Source,
   path: string,
   decode: (value: unknown) => T,
@@ -93,4 +93,20 @@ export function query(params: Record<string, string | undefined>): string {
     if (value) values.set(key, value);
   }
   return values.size ? `?${values}` : '';
+}
+
+// Index builds run in the server background; each HTTP request stays short.
+export async function read<T>(service: Source, path: string, decode: (value: unknown) => T, signal: AbortSignal, body?: string): Promise<Read<T>> {
+  for (;;) {
+    try { return await readOnce(service, path, decode, signal, body); }
+    catch (error) {
+      if (!(error instanceof HttpError) || error.code !== 'experiment_index_building') throw error;
+      await new Promise<void>((resolve, reject) => {
+        signal.throwIfAborted();
+        const abort = () => { clearTimeout(timer); reject(signal.reason); };
+        const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, 500);
+        signal.addEventListener('abort', abort, { once: true });
+      });
+    }
+  }
 }

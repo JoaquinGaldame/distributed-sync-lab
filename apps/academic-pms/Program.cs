@@ -21,7 +21,14 @@ builder.Services.AddScoped<InsideAirbnbImportService>();
 builder.Services.AddScoped<InsideAirbnbCalendarCsvReader>();
 builder.Services.AddScoped<InsideAirbnbCalendarImportService>();
 builder.Services.AddControllers();
-builder.Services.Configure<ExperimentResultsOptions>(builder.Configuration.GetSection("ExperimentResults"));
+builder.Services.AddOptions<ExperimentResultsOptions>().Bind(builder.Configuration.GetSection("ExperimentResults"))
+    .Validate(value => value.MaxRecordBytes >= 256 * 1024 && value.MaxTokenBytes > 0 && value.MaxTokenBytes <= value.MaxRecordBytes &&
+        value.MaxResponseBytes >= 8192 && value.MaxCacheBytes > 0 && value.MaxDepth is >= 1 and <= 128 && value.MaxPendingBuilds > 0,
+        "Los presupuestos de lectura de ExperimentResults no son válidos.").ValidateOnStart();
+builder.Services.AddSingleton<ExperimentEvidenceStore>();
+builder.Services.AddSingleton<ExperimentIndexService>();
+builder.Services.AddHostedService(provider => provider.GetRequiredService<ExperimentIndexService>());
+builder.Services.AddSingleton<ExperimentQueryService>();
 builder.Services.AddSingleton<ExperimentResultsReader>();
 
 var app = builder.Build();

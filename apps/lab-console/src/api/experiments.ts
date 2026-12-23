@@ -5,6 +5,7 @@ export type CatalogItem = {
   key: string; runKey: string; id?: string; strategy?: string; scenario?: string; status?: string;
   createdAtUtc?: string; sampleCount?: number; phaseCount?: number; metricsAvailable: boolean;
   evidence: EvidenceFile[]; issues: string[];
+  processing?: string;
 };
 export type CatalogPage = { items: CatalogItem[]; page: number; limit: number; hasMore: boolean; issues: string[] };
 export type RunDetail = { runKey: string; run: Row | null; metrics: Row | null; evidence: EvidenceFile[]; issues: string[] };
@@ -55,7 +56,7 @@ export function catalog(page: number, signal: AbortSignal): Promise<Read<Catalog
         status: string(item.status) || undefined, createdAtUtc: string(item.createdAtUtc) || undefined,
         sampleCount: item.sampleCount == null ? undefined : integer(item.sampleCount),
         phaseCount: item.phaseCount == null ? undefined : integer(item.phaseCount),
-        metricsAvailable: boolean(item.metricsAvailable), evidence: files(item.evidence), issues: issues(item.issues) };
+        metricsAvailable: boolean(item.metricsAvailable), evidence: files(item.evidence), issues: issues(item.issues), processing: string(item.processing) || 'ready' };
     });
     if (new Set(items.map(item => item.key)).size !== items.length) throw new Error('El catálogo contiene carpetas duplicadas.');
     return { items, page: integer(data.page), limit: integer(data.limit), hasMore: boolean(data.hasMore), issues: issues(data.issues) };

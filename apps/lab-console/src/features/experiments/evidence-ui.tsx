@@ -35,6 +35,11 @@ export function EvidenceTable({ label, headings, children, className = '' }: { l
 export function AvailabilityError({ error, retry, previous = false }: { error: unknown; retry: () => void; previous?: boolean }) {
   const http = error instanceof HttpError ? error : undefined;
   const messages: Record<string, string> = {
+    evidence_changed: 'El original cambió. Recargá la corrida y reiniciá la consulta.',
+    experiment_cache_unavailable: 'No se puede acceder al almacenamiento derivado de evidencias.',
+    experiment_index_failed: 'No se pudo preparar el índice de evidencia.',
+    processing_limit_exceeded: 'Un registro o una respuesta supera el presupuesto configurado. Descargá el original para inspeccionarlo.',
+    metrics_identity_unverified: 'Las métricas no pudieron vincularse con una identidad validada de corrida.',
     experiment_results_not_configured: 'La carpeta de resultados no está configurada en Academic PMS.',
     experiment_results_unavailable: 'Los resultados del laboratorio no están disponibles. La carpeta no existe o no se puede leer.',
     experiment_run_not_found: 'La carpeta de esta corrida ya no está disponible.',

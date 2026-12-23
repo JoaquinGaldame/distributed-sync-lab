@@ -8,11 +8,27 @@ namespace AcademicPms.Api.Controllers;
 [Route("experiments/runs")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class ExperimentRunsController(ExperimentResultsReader reader,
-    ILogger<ExperimentRunsController> logger) : ControllerBase
+    ILogger<ExperimentRunsController> logger, ExperimentQueryService queries) : ControllerBase
 {
     [HttpGet]
     public Task<IActionResult> List(CancellationToken ct, [FromQuery] int page = 1, [FromQuery] int limit = 50) =>
         Execute(async () => Ok(await reader.ListAsync(page, limit, ct)));
+
+    [HttpGet("{runKey}/summary")]
+    public Task<IActionResult> Summary(string runKey, CancellationToken ct) => Execute(async () => Ok(await queries.SummaryAsync(runKey, ct)));
+
+    [HttpGet("{runKey}/sample")]
+    [HttpGet("{runKey}/phases")]
+    [HttpGet("{runKey}/operations")]
+    [HttpGet("{runKey}/faults")]
+    [HttpGet("{runKey}/journalOutcomes")]
+    public Task<IActionResult> Collection(string runKey, [FromQuery] ExperimentCollectionQuery query, CancellationToken ct) =>
+        Execute(async () => Ok(await queries.PageAsync(runKey, Request.Path.Value!.Split('/').Last(), 0, query, ct)));
+
+    [HttpGet("{runKey}/phases/{phase:int}/mutations")]
+    [HttpGet("{runKey}/phases/{phase:int}/expected")]
+    public Task<IActionResult> PhaseCollection(string runKey, int phase, [FromQuery] ExperimentCollectionQuery query, CancellationToken ct) =>
+        Execute(async () => phase < 1 ? BadRequest() : Ok(await queries.PageAsync(runKey, Request.Path.Value!.Split('/').Last(), phase, query, ct)));
 
     [HttpGet("{runKey}")]
     public Task<IActionResult> Detail(string runKey, CancellationToken ct) =>

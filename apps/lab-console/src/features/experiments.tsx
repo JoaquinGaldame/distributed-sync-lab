@@ -6,62 +6,17 @@ import { Observations } from './experiments/observations';
 import { importFolders } from './experiments/files';
 import { useExperimentCatalog } from './experiments/use-experiment-catalog';
 import { useExperimentDetails } from './experiments/use-experiment-details';
+import { Conditions, MetricComparison } from './experiments/experiment-comparison';
+import { CollectionEvidence } from './experiments/collection-evidence';
 import { TrafficEvidence } from './experiments/traffic-evidence';
 import {
-  codeVersion, conditions, conditionState, evidenceNames, measured, metricValue, metrics,
-  number, object, rows, string, type ExperimentRun,
+  codeVersion, evidenceNames, measured, object, string, type ExperimentRun,
 } from './experiments/model';
 
 const strategy = (run: ExperimentRun) => string(run.run.strategy).toUpperCase() || 'Sin estrategia';
 const strategyNames: Record<string, string> = { e1: 'Batch', e2: 'Worker Orchestration (RabbitMQ)', e3: 'Event Driven (Kafka)' };
 const strategyLabel = (run: ExperimentRun) => strategyNames[string(run.run.strategy).toLowerCase()]
   ? `${strategy(run)} — ${strategyNames[string(run.run.strategy).toLowerCase()]}` : strategy(run);
-function Conditions({ runs }: { runs: ExperimentRun[] }) {
-  const different = conditions.filter(condition => conditionState(condition, runs) === 'Difiere');
-  const unknown = conditions.filter(condition => conditionState(condition, runs) === 'Sin verificar');
-  return <section className="sheet experiment-comparison" aria-labelledby="comparison-title">
-    <h2 id="comparison-title">Condiciones de comparación</h2>
-    {runs.length < 2 ? <Notice title="Seleccioná al menos dos corridas">Marcá Comparar en el registro para revisar condiciones y métricas lado a lado.</Notice> : <>
-      <Notice title={different.length ? 'Condiciones diferentes: conservar como escenarios separados' : unknown.length ? 'Coinciden los valores disponibles; quedan condiciones sin verificar' : 'Las condiciones registradas coinciden'} error={different.length > 0}>
-        {different.length ? `${different.map(item => item.label).join(', ')}. Las columnas conservan sus resultados individuales; no se calcula un promedio ni un ranking.` :
-          'La comparación describe estas ejecuciones. No acredita variabilidad estadística ni igualdad de versiones de código sin registro.'}
-        {unknown.length > 0 && <p>Sin verificar: {unknown.map(item => item.label).join(', ')}.</p>}
-      </Notice>
-      <EvidenceTable label="Condiciones por corrida" headings={['Condición y fuente', 'Correspondencia', ...runs.map(run => `${strategy(run)} · ${run.id}`)]}>
-        {conditions.map(condition => {
-          const state = conditionState(condition, runs);
-          return <tr key={condition.label}><th scope="row">{condition.label}<small>{condition.source}</small></th>
-            <td><Badge tone={state === 'Difiere' ? 'attention' : state === 'Coincide' ? 'good' : 'neutral'}>{state}</Badge></td>
-            {runs.map(run => {
-              const value = condition.get(run);
-              return <td key={run.key}>{typeof value === 'object' && value !== null ?
-                <details><summary>{Array.isArray(value) ? `${value.length} registros` : 'Ver perfil'}</summary><pre>{valueText(value)}</pre></details> :
-                <span className={condition.label.startsWith('SHA-256') ? 'experiment-hash' : undefined}>{value == null && condition.label === 'Versión de código' ? 'No registrada' : valueText(value)}</span>}</td>;
-            })}</tr>;
-        })}
-      </EvidenceTable>
-      <p className="muted">Una misma semilla no garantiza la misma muestra. Contrastá propiedad, recurso y tarifa. Los hashes corresponden a archivos de entrada, no al código ejecutado.</p>
-      <MetricComparison runs={runs} />
-    </>}
-  </section>;
-}
-
-function MetricComparison({ runs }: { runs: ExperimentRun[] }) {
-  return <>
-    <h3>Métricas exportadas</h3>
-    {runs.map(run => <p className="source-line" key={run.key}>{run.id} · {run.origin.kind === 'api' ? 'API' : 'Local'} · {run.folder} · Lectura: {utc(run.importedAt)}</p>)}
-    <p className="muted">Fuente: metrics.json de cada carpeta, con ID verificado contra run.json. Cero es un valor medido; Faltante indica evidencia insuficiente o no disponible.</p>
-    <EvidenceTable label="Métricas por corrida" headings={['Métrica', 'Unidad y definición', ...runs.map(run => `${strategy(run)} · ${run.id}`)]}>
-      {metrics.map(metric => <tr key={metric.key}>
-        <th scope="row">{metric.label}<small>metrics.json · {metric.key}</small></th>
-        <td>{metric.unit}<small>{metric.context}</small></td>
-        {runs.map(run => <td className="experiment-number" key={run.key}>{metricValue(run, metric)}</td>)}
-      </tr>)}
-    </EvidenceTable>
-    <p className="muted">Los intentos nativos de E2 y E3 tienen distinta unidad de conteo. La convergencia y la recuperación tienen la resolución y el costo del sondeo. Los duplicados describen el estado al corte.</p>
-  </>;
-}
-
 export function Experiments() {
   const { version, refresh } = useContext(RefreshContext);
   const resetInspect = useContext(ResetInspectContext);
@@ -74,6 +29,10 @@ export function Experiments() {
   const [activeKey, setActiveKey] = useState('');
   const [feedback, setFeedback] = useState('');
   const [remoteItems, setRemoteItems] = useState<Record<string, CatalogItem>>({});
+  const localsRef = useRef<ExperimentRun[]>([]);
+  const importController = useRef<AbortController | null>(null);
+  useEffect(() => { localsRef.current = locals; }, [locals]);
+  useEffect(() => () => { importController.current?.abort(); for (const run of localsRef.current) run.access.dispose?.(); }, []);
   const input = useRef<HTMLInputElement>(null);
   const listHeading = useRef<HTMLHeadingElement>(null);
   const inspection = useRef<HTMLDivElement>(null);
@@ -110,13 +69,16 @@ export function Experiments() {
   const remote = catalog.value?.data.items ?? [];
   const entries = [...remote.map(item => ({ ...item, origin: 'API', folder: `results/raw/${item.runKey}` })),
     ...locals.map(run => ({ key: run.key, id: run.id, strategy: string(run.run.strategy), scenario: string(object(run.run.scenario).name),
-      status: string(run.run.status), createdAtUtc: string(run.run.createdAtUtc), sampleCount: Array.isArray(run.run.sample) ? run.run.sample.length : undefined,
-      phaseCount: Array.isArray(run.run.phases) ? run.run.phases.length : undefined, metricsAvailable: !!run.metrics,
+      status: string(run.run.status), createdAtUtc: string(run.run.createdAtUtc), sampleCount: run.sampleCount,
+      phaseCount: run.phaseCount, metricsAvailable: !!run.metrics, processing: "ready",
       evidence: [...run.files.values()], issues: run.issues, origin: 'Local', folder: run.folder }))];
   async function importFiles(files: File[]) {
-    setBusy(true); setFeedback('Leyendo run.json y metrics.json?');
+    setBusy(true); setFeedback('Preparando las evidencias locales…');
     try {
-      const result = await importFolders(files);
+      importController.current?.abort();
+      const abort = new AbortController(); importController.current = abort;
+      const result = await importFolders(files, abort.signal);
+      for (const previous of localsRef.current) if (result.runs.some(next => next.id === previous.id)) previous.access.dispose?.();
       const replaced = result.runs.filter(next => locals.some(previous => previous.id === next.id));
       setIssues([...result.issues, ...replaced.map(run => `${run.id}: se reemplazó la importación local anterior.`)]);
       setLocals(previous => [...previous.filter(run => !result.runs.some(next => next.id === run.id)), ...result.runs]);
@@ -150,7 +112,7 @@ export function Experiments() {
             setSelection(previous => event.target.checked ? [...previous, item.key] : previous.filter(key => key !== item.key))} /></td>
           <th scope="row"><code className="experiment-id">{item.id || 'Carpeta sin identidad de corrida'}</code><small><Badge>{item.origin}</Badge> {item.folder}</small><small>Creada: {utc(item.createdAtUtc)}</small></th>
           <td><strong>{valueText(item.strategy).toUpperCase()}</strong><small>{valueText(item.scenario)}</small></td>
-          <td><Badge tone={item.status === 'completed' ? 'good' : 'attention'}>{valueText(item.status)}</Badge>{item.issues.length > 0 && <small>Revisar evidencia</small>}</td>
+          <td><Badge tone={item.status === 'completed' ? 'good' : 'attention'}>{item.processing && item.processing !== 'ready' ? item.processing === 'failed' ? 'Error de lectura' : 'Preparando evidencia' : valueText(item.status)}</Badge>{item.issues.length > 0 && <small>Revisar evidencia</small>}</td>
           <td>{item.sampleCount ?? 'Faltante'} propiedades<small>{item.phaseCount ?? 'Faltante'} fases registradas</small></td>
           <td>{item.evidence.filter(file => file.exists).length}/{evidenceNames.length} archivos<small>Métricas {item.metricsAvailable ? 'vinculadas' : 'no disponibles'}</small></td>
           <td><button className="secondary" aria-pressed={item.key === activeKey} onClick={() => inspectRun(item.key)}>Inspeccionar</button></td>
@@ -188,6 +150,10 @@ function FileInventory({ run }: { run: ExperimentRun }) {
   const lastDownload = useRef('');
   useEffect(() => () => controller.current?.abort(), []);
   async function download(name: string) {
+    if (run.origin.kind === 'api') {
+      const link = document.createElement('a');
+      link.href = `${run.origin.endpoint}/files/${encodeURIComponent(name)}`; link.download = name; link.click(); return;
+    }
     controller.current?.abort(); const abort = new AbortController(); controller.current = abort;
     lastDownload.current = name; setDownloading(name); setError(undefined);
     try {
@@ -212,8 +178,6 @@ function FileInventory({ run }: { run: ExperimentRun }) {
 }
 
 function RunDetail({ run, backToList, previous }: { run: ExperimentRun; backToList: () => void; previous: boolean }) {
-  const phases = rows(run.run.phases);
-  const faults = rows(run.metrics?.faults);
   const planned = object(run.run.scenario).faults;
   return <section className="sheet experiment-detail" aria-labelledby="run-detail-title">
     <header className="experiment-run-context">
@@ -224,13 +188,13 @@ function RunDetail({ run, backToList, previous }: { run: ExperimentRun; backToLi
         <Badge>{run.origin.kind === 'api' ? 'API' : 'Local'}</Badge>
         {previous && <Badge tone="attention">Lectura anterior</Badge>}
         <Badge tone={run.run.status === 'completed' ? 'good' : 'neutral'}>{valueText(run.run.status)}</Badge>
-        <span>{Array.isArray(run.run.sample) ? `${run.run.sample.length} propiedades` : 'Muestra sin registrar'}</span>
-        <span>{Array.isArray(run.run.phases) ? `${run.run.phases.length} fases` : 'Fases sin registrar'}</span></div>
+        <span>{run.sampleCount == null ? 'Muestra sin registrar' : `${run.sampleCount} propiedades`}</span>
+        <span>{run.phaseCount == null ? 'Fases sin registrar' : `${run.phaseCount} fases`}</span></div>
     </header>
     {!run.id && <Notice title="Esta carpeta no tiene una identidad experimental legible">Se conserva el inventario y las advertencias. No se puede incluir en una comparación hasta recuperar run.json.</Notice>}
     <p className="source-line">{run.origin.kind === 'api' ? 'API · Consultado' : 'Local · Importado'}: {utc(run.importedAt)}</p>
     <div className="section-toolbar"><p className="source-line">{source(run, 'run.json')}</p>
-      <EvidenceButton run={run} file="run.json" data={run.run}>Abrir run.json</EvidenceButton></div>
+      <EvidenceButton run={run} file="run.json" data={run.run}>Ver resumen de run.json</EvidenceButton></div>
     <Details items={[
       ['Inicio de carga (UTC)', utc(run.run.workloadStartedAtUtc)],
       ['Fin de medición (UTC)', utc(run.run.measurementEndedAtUtc)], ['Inicio del tramo final estable (UTC)', utc(run.run.finalStableAtUtc)],
@@ -242,48 +206,17 @@ function RunDetail({ run, backToList, previous }: { run: ExperimentRun; backToLi
     {string(object(run.run.scenario).dataset).includes('Reemplazar') && <Notice title="Procedencia del dataset pendiente">El escenario conserva un texto de ejemplo. Los hashes de los dumps no completan la fecha y fuente del dataset.</Notice>}
     <FileInventory run={run} />
     <details className="remote-section"><summary>Muestra y condiciones de esta corrida</summary>
-      <pre>{JSON.stringify({ sample: run.run.sample, channels: run.run.channels, inputSha256: run.run.inputSha256, scenario: run.run.scenario }, null, 2)}</pre>
+      <pre>{JSON.stringify({ sampleCount: run.sampleCount, channels: run.run.channels, inputSha256: run.run.inputSha256, scenario: run.run.scenario }, null, 2)}</pre>
     </details>
     <MetricComparison runs={[run]} />
-    {run.metrics && <EvidenceButton run={run} file="metrics.json" data={run.metrics}>Abrir metrics.json con ID verificado</EvidenceButton>}
-    <h3>Secuencia de fases</h3>
-    <p className="muted">Fuente: run.json · phases. Confirmación fuente, primera observación y estabilidad final son hitos distintos. Una fase observada no garantiza estabilidad posterior.</p>
-    {!phases.length ? <Notice title="Sin fases disponibles" /> : <EvidenceTable label="Secuencia de fases" headings={['Fase / operación', 'Programación e inicio (UTC)', 'Confirmación fuente (UTC)', 'Activación (UTC)', 'Estado observado', 'Evidencia']}>
-      {phases.map((phase, index) => {
-        const mutations = rows(phase.mutations);
-        const confirmations = mutations.map(mutation => string(mutation.confirmedAtUtc)).filter(Boolean).sort();
-        return <tr key={index}><th scope="row">{valueText(phase.index)} · {valueText(object(phase.step).kind)}</th>
-          <td>Desde +{valueText(object(phase.step).atSeconds)} s<small>{utc(phase.startedAtUtc)}</small></td>
-          <td>{Array.isArray(phase.mutations) ? `${confirmations.length} confirmaciones` : 'Confirmaciones faltantes'}<small>Primera: {utc(confirmations[0])}</small><small>Última: {utc(confirmations.at(-1))}</small></td>
-          <td>Inicio: {utc(phase.activationStartedAtUtc)}<small>Aceptada: {utc(phase.activationAcceptedAtUtc)}</small>{phase.activationError != null && <small className="field-error">{valueText(phase.activationError)}</small>}</td>
-          <td><Badge tone={phase.observedAtUtc ? 'good' : 'neutral'}>{phase.observedAtUtc ? 'Observada' : phase.startedAtUtc ? 'Sin observación completa' : 'No iniciada'}</Badge><small>{utc(phase.observedAtUtc)}</small></td>
-          <td><EvidenceButton run={run} file="run.json" location={`phases[${index}]`} data={phase} /></td></tr>;
-      })}
-    </EvidenceTable>}
-    <h3>Operaciones por propiedad y destino</h3>
-    <p className="muted">Fuente: metrics.json · operations (equivalente a operations.csv). Latencia desde la confirmación fuente hasta la primera observación que acredita esa operación.</p>
-    {!Array.isArray(run.metrics?.operations) ? <Notice title="Sin operaciones exportadas utilizables" /> : <EvidenceTable label="Operaciones verificadas" headings={['Fase / operación', 'Propiedad / destino', 'Confirmación fuente (UTC)', 'Primera observación (UTC)', 'Resultado / latencia', 'Evidencia']}>
-      {rows(run.metrics?.operations).map((operation, index) => <tr key={index}>
-        <th scope="row">{valueText(operation.phase)} · {valueText(operation.kind)}</th>
-        <td><code>{valueText(operation.propertyId)}</code><small>{valueText(operation.destination)}</small></td>
-        <td>{utc(operation.sourceConfirmedAtUtc)}</td><td>{utc(operation.observedAtUtc)}</td>
-        <td>{valueText(operation.outcome)}<small>{measured(operation.latencySeconds)}{number(operation.latencySeconds) !== undefined ? ' s' : ''}</small></td>
-        <td><EvidenceButton run={run} file="metrics.json" location={`operations[${index}]`} data={operation} /></td>
-      </tr>)}
-    </EvidenceTable>}
+    {run.metrics && <EvidenceButton run={run} file="metrics.json" data={run.metrics}>Ver métricas agregadas con ID verificado</EvidenceButton>}
+    <CollectionEvidence run={run} name="sample" title="Muestra efectiva" />
+    <CollectionEvidence run={run} name="phases" title="Secuencia de fases" />
+    <CollectionEvidence run={run} name="operations" file="metrics.json" title="Operaciones por propiedad y destino" />
+    <CollectionEvidence run={run} name="faults" file="metrics.json" title="Fallos y recuperación exportados" />
     <h3>Fallos y recuperación</h3>
     <p className="muted">Fuente: metrics.json · faults y run.json · scenario.faults. Una regla configurada no prueba su aplicación. Los tiempos exportados no establecen causalidad por sí solos.</p>
     <details className="remote-section"><summary>Reglas configuradas y pausas de broker</summary><pre>{JSON.stringify({ faults: planned, brokerOutages: run.run.brokerOutages }, null, 2)}</pre></details>
-    {!run.metrics || !Array.isArray(run.metrics.faults) ? <Notice title="Faltan resultados de fallos" /> : !faults.length ?
-      <Notice title="Sin resultados de fallos aplicables">Contrastá las reglas configuradas. En corridas base faults.csv contiene únicamente el encabezado.</Notice> :
-      <EvidenceTable label="Aplicación y recuperación de fallos" headings={['Fallo / destino', 'Coincidencias / aplicaciones', 'Punto de partida (UTC)', 'Recuperación observada (UTC)', 'Tiempo exportado', 'Evidencia']}>
-        {faults.map((fault, index) => <tr key={index}><th scope="row">{valueText(fault.id)}<small>{valueText(fault.kind)} · {valueText(fault.destination)}</small></th>
-          <td>{fault.kind === 'broker-pause' && fault.matchedRequests === null ? 'Coincidencias HTTP: no aplicable' : `${measured(fault.matchedRequests)} coincidencias`}<small>{measured(fault.applied)} aplicaciones</small></td>
-          <td>{utc(fault.recoveryClockAtUtc)}<small>{fault.kind === 'broker-pause' ? 'Reanudación confirmada del broker.' : 'El posterior entre fin de ventana HTTP y fin de la última solicitud afectada.'}</small></td>
-          <td>{utc(fault.recoveredAtUtc)}<small>Primera observación estable después del punto de partida, con divergencia previa en la misma fase.</small></td>
-          <td>{measured(fault.recoverySeconds)}{number(fault.recoverySeconds) !== undefined ? ' s' : ''}<small>No es el tiempo desde el primer error ni la latencia de la operación.</small></td>
-          <td><EvidenceButton run={run} file="metrics.json" location={`faults[${index}]`} data={fault} /></td></tr>)}
-      </EvidenceTable>}
     <Observations run={run} />
     <TrafficEvidence run={run} />
   </section>;

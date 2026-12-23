@@ -42,7 +42,6 @@ export function Observations({ run }: { run: ExperimentRun }) {
   function apply(next: ObservationFilters) { setFilters(next); reset(); }
   function reload() { reset(); setEnabled(true); setAttempt(n => n + 1); }
   function explore(propertyId: string, destination: string) {
-    if (!sample.includes(propertyId)) { setLineError('Ese ID no aparece en la muestra efectiva. Consultá el target original para auditar la evidencia.'); return; }
     setView('timeline'); apply({ ...filters, propertyId, destination, state: 'all', changesOnly: false });
     heading.current?.focus({ preventScroll: true }); heading.current?.scrollIntoView({ block: 'start' });
   }
@@ -79,7 +78,7 @@ export function Observations({ run }: { run: ExperimentRun }) {
     {enabled && <>
       <ViewSwitch label="Visualización de observaciones" value={view} options={[{ value: 'summary', label: 'Evolución por sondeo' }, { value: 'timeline', label: 'Evolución por alojamiento' }]}
         onChange={next => { setView(next); reset(); if (next === 'timeline' && !filters.propertyId && sample[0]) setFilters({ ...filters, propertyId: sample[0] }); }} />
-      <ObservationFilterBar value={filters} phases={phases} sample={sample} timeline={view === 'timeline'} onApply={apply} onClear={() => apply(initialFilters)} />
+      <ObservationFilterBar run={run} value={filters} phases={phases} sample={sample} timeline={view === 'timeline'} onApply={apply} onClear={() => apply(initialFilters)} />
       {view === 'timeline' && !filters.propertyId && <Notice title="Seleccioná un alojamiento">Buscá y aplicá el ID PMS de la muestra para consultar su evolución.</Notice>}
       <form className="filters" onSubmit={e => { e.preventDefault(); const value = Number(lineInput);
         if (!/^\d+$/.test(lineInput) || !Number.isSafeInteger(value) || value < 1) { setLineError('Ingresá un número de línea entero mayor que cero.'); return; }

@@ -30,8 +30,10 @@ public sealed partial class ExperimentResultsReader
         var entries = new List<EvidenceLine>();
         var issues = new List<EvidenceIssue>();
         var scanned = 0; var valid = 0; var eof = false; var more = false;
-        long physical = 0;
-        using var reader = new StreamReader(Open(path));
+        long physical = q.AfterLine;
+        var responseBytes = 4096;
+        using var lineIndex = index.OpenReady(runKey, "observations");
+        using var reader = ExperimentLineIndex.ReaderAt(path, lineIndex, q.AfterLine);
         while (scanned < Math.Max(1, ResultsOptions.MaxScanLines))
         {
             ct.ThrowIfCancellationRequested();
@@ -82,7 +84,12 @@ public sealed partial class ExperimentResultsReader
                     var data = P.Globals(row);
                     data["summary"] = P.Counts(all); data["visible"] = P.Counts(visible);
                     if (q.Projection == "timeline") { data["targets"] = visible; data["changes"] = changes; data["ambiguousPairs"] = ambiguous; }
-                    entries.Add(new(physical, JsonSerializer.SerializeToElement(data, P.Json)));
+                    var projected = JsonSerializer.SerializeToElement(data, P.Json);
+                    var size = System.Text.Encoding.UTF8.GetByteCount(projected.GetRawText()) + 64;
+                    if (responseBytes + size > ResultsOptions.MaxResponseBytes)
+                    { if (entries.Count == 0) throw StreamingEvidenceJson.Limit(); more = true; break; }
+                    responseBytes += size;
+                    entries.Add(new(physical, projected));
                 }
                 if (q.Projection == "timeline")
                 {
@@ -104,8 +111,10 @@ public sealed partial class ExperimentResultsReader
         if (Stamp(path).Revision != stamp.Revision) throw Changed();
         var context = continuation == "end" || q.Projection != "timeline" ? null :
             P.Encode(new(runKey, stamp.Revision, q.PropertyId!, cursor, previous));
-        return new(entries.ToArray(), issues.ToArray(), continuation == "end" ? null : cursor,
+        var result = new ObservationPage(entries.ToArray(), issues.ToArray(), continuation == "end" ? null : cursor,
             continuation != "end", stamp.Revision, continuation, scanned, valid, issues.Count, context);
+        if (JsonSerializer.SerializeToUtf8Bytes(result, P.Json).Length > ResultsOptions.MaxResponseBytes) throw StreamingEvidenceJson.Limit();
+        return result;
     }
 
     public async Task<ObservationLineResult> ReadObservationLineAsync(string runKey, long line,
@@ -116,9 +125,9 @@ public sealed partial class ExperimentResultsReader
         var path = EvidencePath(runKey, "observations.jsonl"); var stamp = Stamp(path);
         if (stamp.Size > ResultsOptions.MaxJsonlBytes) throw new ExperimentResultsException(413, "experiment_evidence_too_large", "El archivo supera el límite de lectura configurado.");
         if (q.Revision is not null && stamp.Revision != q.Revision) throw Changed();
-        using var reader = new StreamReader(Open(path));
-        string? text = null;
-        for (long n = 1; n <= line; n++) { text = await reader.ReadLineAsync(ct); if (text is null) break; }
+        using var lineIndex = index.OpenReady(runKey, "observations");
+        using var reader = ExperimentLineIndex.ReaderAt(path, lineIndex, line - 1);
+        var text = await reader.ReadLineAsync(ct);
         ObservationLineResult result;
         if (text is null) result = new("missing", line, stamp.Revision);
         else if (string.IsNullOrWhiteSpace(text)) result = new("empty", line, stamp.Revision, RawText: text);
@@ -141,6 +150,7 @@ public sealed partial class ExperimentResultsReader
             catch (JsonException) { result = new("invalid", line, stamp.Revision, RawText: text); }
         }
         if (Stamp(path).Revision != stamp.Revision) throw Changed();
+        if (JsonSerializer.SerializeToUtf8Bytes(result, P.Json).Length > ResultsOptions.MaxResponseBytes) throw StreamingEvidenceJson.Limit();
         return result;
     }
 }

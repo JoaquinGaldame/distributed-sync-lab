@@ -11,6 +11,8 @@
   "dependencies": {
     "@fontsource/ibm-plex-mono": "^5.3.0",
     "@fontsource/instrument-sans": "^5.3.0",
+    "@streamparser/json": "^0.0.26",
+    "idb": "^8.0.4",
     "lossless-json": "^4.3.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

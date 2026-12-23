@@ -6,43 +6,14 @@ using Microsoft.Extensions.Options;
 namespace AcademicPms.Infrastructure.Experiments;
 
 public sealed partial class ExperimentResultsReader(IOptions<ExperimentResultsOptions> options,
-    ILogger<ExperimentResultsReader> logger)
+    ILogger<ExperimentResultsReader> logger,
+    ExperimentIndexService index, ExperimentQueryService queries)
 {
     private static readonly string[] Names = ["run.json", "metrics.json", "metrics.csv", "phases.csv",
         "operations.csv", "faults.csv", "observations.jsonl", "traffic.jsonl"];
     private ExperimentResultsOptions ResultsOptions => options.Value;
 
-    public async Task<ExperimentCatalogPage> ListAsync(int page, int limit, CancellationToken ct)
-    {
-        if (page < 1 || page > 100000 || limit is < 1 or > 100) throw InvalidQuery();
-        var root = Root();
-        var issues = new List<EvidenceIssue>();
-        var directories = new DirectoryInfo(root).EnumerateDirectories()
-            .Where(directory => ValidKey(directory.Name) && !IsLink(directory))
-            .OrderBy(directory => directory.Name, StringComparer.Ordinal).ToArray();
-        var selected = directories.Skip((page - 1) * limit).Take(limit).ToArray();
-        var items = new List<ExperimentRunSummary>();
-        foreach (var directory in selected)
-        {
-            ct.ThrowIfCancellationRequested();
-            try
-            {
-                var detail = await GetAsync(directory.Name, ct);
-                var run = detail.Run;
-                items.Add(new(directory.Name, Text(run, "id"), Text(run, "strategy"),
-                    Text(Property(run, "scenario"), "name"), Text(run, "status"), Text(run, "createdAtUtc"),
-                    Count(run, "sample"), Count(run, "phases"), detail.Metrics.HasValue, detail.Evidence, detail.Issues));
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ExperimentResultsException)
-            {
-                logger.LogWarning(error, "No se pudo leer la carpeta experimental {RunKey}", directory.Name);
-                var issue = new EvidenceIssue(directory.Name, "run_unavailable", "No se pudo leer esta carpeta. Actualizá el catálogo para reintentar.");
-                items.Add(new(directory.Name, null, null, null, null, null, null, null, false, [], [issue]));
-                issues.Add(issue);
-            }
-        }
-        return new(items.ToArray(), page, limit, (long)page * limit < directories.Length, issues.ToArray());
-    }
+    public Task<ExperimentCatalogPage> ListAsync(int page, int limit, CancellationToken ct) => queries.ListAsync(page, limit, ct);
 
     public async Task<ExperimentRunDetail> GetAsync(string runKey, CancellationToken ct)
     {
@@ -60,7 +31,9 @@ public sealed partial class ExperimentResultsReader(IOptions<ExperimentResultsOp
         {
             if (!run.HasValue || Text(metrics, "id") != Text(run, "id"))
             {
-                issues.Add(new("metrics.json", "metrics_id_mismatch", "El ID no coincide con run.json o falta la identidad; las métricas se excluyeron."));
+                issues.Add(new("metrics.json", run.HasValue ? "metrics_id_mismatch" : "metrics_identity_unverified",
+                    run.HasValue ? "El ID de metrics.json difiere de run.json; las métricas se excluyeron." :
+                    "No se pudo verificar la identidad de metrics.json porque run.json no está disponible."));
                 metrics = null;
             }
             else
