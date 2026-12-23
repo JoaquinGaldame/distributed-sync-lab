@@ -1,0 +1,12 @@
+[
+  {
+    "kind": "publish",
+    "atSeconds": 0
+  },
+  {
+    "kind": "calendar",
+    "atSeconds": 120,
+    "price": 50001.25,
+    "dayOffset": 0
+  }
+]
